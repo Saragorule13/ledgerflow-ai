@@ -7,6 +7,7 @@ Copy `.env.example` to `.env`, start PostgreSQL with pgvector, and apply the ini
 ```powershell
 Copy-Item .env.example .env
 Get-Content db/migrations/001_initial.sql | docker exec -i infer-postgres psql -U infer -d infer
+Get-Content db/migrations/002_approval_runs.sql | docker exec -i infer-postgres psql -U infer -d infer
 ```
 
 Run the API:
@@ -27,4 +28,4 @@ Seed the first parties:
 .\.venv\Scripts\python.exe -m infer.seed
 ```
 
-Langfuse is intentionally deferred until the API and database path work. The self-hosted Langfuse stack is substantially larger than PostgreSQL alone; add it after the first vertical slice.
+The fake approval flow stores pending runs in PostgreSQL, so a server reload does not lose an approval. Langfuse is intentionally deferred until the API and database path work.
