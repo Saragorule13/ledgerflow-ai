@@ -28,4 +28,11 @@ Seed the first parties:
 .\.venv\Scripts\python.exe -m infer.seed
 ```
 
+List pending approvals and reject one:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/runs/pending | ConvertTo-Json -Depth 10
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/runs/{run_id}/reject" | ConvertTo-Json -Depth 10
+```
+
 The fake approval flow stores pending runs in PostgreSQL, so a server reload does not lose an approval. Langfuse is intentionally deferred until the API and database path work.

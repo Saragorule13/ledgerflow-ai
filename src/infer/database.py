@@ -69,3 +69,50 @@ def mark_approval_run_posted(run_id: str) -> None:
                 (run_id,),
             )
         database_connection.commit()
+
+
+def mark_approval_run_rejected(run_id: str) -> None:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE approval_runs
+                SET status = 'rejected', approved_at = now()
+                WHERE run_id = %s AND status = 'needs_approval'
+                """,
+                (run_id,),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Run is missing or is no longer pending")
+            cursor.execute(
+                """
+                INSERT INTO audit_events (run_id, event_type, payload)
+                VALUES (%s, %s, %s)
+                """,
+                (run_id, "invoice_rejected", Json({"reason": "operator_rejected"})),
+            )
+        database_connection.commit()
+
+
+def get_pending_approval_runs() -> list[dict]:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT run_id, status, candidate, created_at
+                FROM approval_runs
+                WHERE status = 'needs_approval'
+                ORDER BY created_at ASC
+                """
+            )
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "run_id": row[0],
+            "status": row[1],
+            "candidate": row[2],
+            "created_at": row[3].isoformat(),
+        }
+        for row in rows
+    ]
