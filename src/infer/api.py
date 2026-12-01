@@ -21,6 +21,7 @@ from infer.rules.invoice_rules import validate_invoice_totals
 from infer.rules.confidence_rules import (
     validate_extraction_confidence,
 )
+from infer.rules.hsn_rules import validate_invoice_hsn
 
 settings = get_settings()
 
@@ -209,10 +210,12 @@ async def submit_invoice_for_approval(
 
     totals_result = validate_invoice_totals(candidate)
     confidence_result = validate_extraction_confidence(candidate)
+    hsn_result = validate_invoice_hsn(candidate)
 
     all_rules_pass = (
         totals_result.status == "pass"
         and confidence_result.status == "pass"
+        and hsn_result.status == "pass"
     )
 
     run_status = (
@@ -236,6 +239,7 @@ async def submit_invoice_for_approval(
         "rule_results": [
             totals_result.model_dump(mode="json"),
             confidence_result.model_dump(mode="json"),
+            hsn_result.model_dump(mode="json"),
         ],
         "input": normalized_input.model_dump(mode="json"),
         "candidate": candidate.model_dump(mode="json"),
