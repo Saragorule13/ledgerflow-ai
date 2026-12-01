@@ -16,6 +16,7 @@ from infer.adapters.file_upload import (
     store_upload,
 )
 from infer.adapters.fake_extractor import extract_invoice
+from infer.adapters.sie_extractor import extract_invoice_with_sie
 
 settings = get_settings()
 
@@ -144,7 +145,16 @@ async def upload_and_extract_invoice(
             detail=str(error),
         ) from error
 
-    candidate = extract_invoice(normalized_input)
+    try:
+        if normalized_input.source_type == "photo":
+            candidate = extract_invoice_with_sie(normalized_input)
+        else:
+            candidate = extract_invoice(normalized_input)
+    except (RuntimeError, ValueError) as error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invoice extraction failed: {error}",
+        ) from error
 
     return {
         "input": normalized_input.model_dump(mode="json"),
@@ -169,7 +179,16 @@ async def submit_invoice_for_approval(
             detail=str(error),
         ) from error
 
-    candidate = extract_invoice(normalized_input)
+    try:
+        if normalized_input.source_type == "photo":
+            candidate = extract_invoice_with_sie(normalized_input)
+        else:
+            candidate = extract_invoice(normalized_input)
+    except (RuntimeError, ValueError) as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Invoice extraction failed: {error}",
+        ) from error
     run_id = str(uuid4())
 
     save_approval_run(
