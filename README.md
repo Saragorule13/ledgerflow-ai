@@ -1,4 +1,4 @@
-# Infer
+# LedgerFlow
 
 **Workflow:** A small trader receives invoices and payment updates through WhatsApp-style messages; the agent extracts the details, checks them, and sends uncertain cases to a human approval queue.
 
