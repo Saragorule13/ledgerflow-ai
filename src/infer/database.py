@@ -127,3 +127,17 @@ def get_pending_approval_runs() -> list[dict]:
         }
         for row in rows
     ]
+
+def get_party_names() -> list[str]:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT name
+                FROM parties
+                ORDER BY name
+                """
+            )
+            rows = cursor.fetchall()
+
+    return [row[0] for row in rows]

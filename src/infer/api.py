@@ -22,6 +22,16 @@ from infer.rules.confidence_rules import (
     validate_extraction_confidence,
 )
 from infer.rules.hsn_rules import validate_invoice_hsn
+from infer.database import (
+    check_database,
+    get_approval_run,
+    get_party_names,
+    get_pending_approval_runs,
+    mark_approval_run_posted,
+    mark_approval_run_rejected,
+    save_approval_run,
+)
+from infer.rules.party_matching import match_party
 
 settings = get_settings()
 
@@ -211,11 +221,16 @@ async def submit_invoice_for_approval(
     totals_result = validate_invoice_totals(candidate)
     confidence_result = validate_extraction_confidence(candidate)
     hsn_result = validate_invoice_hsn(candidate)
+    party_match = match_party(
+    party_name=candidate.supplier_name,
+    known_parties=get_party_names(),
+    )
 
     all_rules_pass = (
         totals_result.status == "pass"
         and confidence_result.status == "pass"
         and hsn_result.status == "pass"
+        and party_match.status == "matched"
     )
 
     run_status = (
@@ -241,6 +256,7 @@ async def submit_invoice_for_approval(
             confidence_result.model_dump(mode="json"),
             hsn_result.model_dump(mode="json"),
         ],
+        "party_match": party_match.model_dump(mode="json"),
         "input": normalized_input.model_dump(mode="json"),
         "candidate": candidate.model_dump(mode="json"),
         "next_action": f"/runs/{run_id}/approve",
