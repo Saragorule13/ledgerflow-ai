@@ -1,5 +1,5 @@
 from uuid import uuid4
-
+from infer.adapters.pdf_renderer import render_pdf_pages
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from infer.config import get_settings
 from infer.database import (
@@ -183,9 +183,22 @@ async def submit_invoice_for_approval(
     try:
         if normalized_input.source_type == "photo":
             candidate = extract_invoice_with_sie(normalized_input)
+        elif normalized_input.source_type == "pdf":
+            rendered_pages = render_pdf_pages(
+                normalized_input.storage_path
+            )
+            first_page_input = normalized_input.model_copy(
+                update={
+                    "source_type": "photo",
+                    "filename": rendered_pages[0].name,
+                    "mime_type": "image/png",
+                    "storage_path": str(rendered_pages[0]),
+                }
+            )
+            candidate = extract_invoice_with_sie(first_page_input)
         else:
             candidate = extract_invoice(normalized_input)
-    except (RuntimeError, ValueError) as error:
+    except (RuntimeError, ValueError, OSError) as error:
         raise HTTPException(
             status_code=502,
             detail=f"Invoice extraction failed: {error}",
