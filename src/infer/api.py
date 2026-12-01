@@ -17,6 +17,7 @@ from infer.adapters.file_upload import (
 )
 from infer.adapters.fake_extractor import extract_invoice
 from infer.adapters.sie_extractor import extract_invoice_with_sie
+from infer.rules.invoice_rules import validate_invoice_totals
 
 settings = get_settings()
 
@@ -189,16 +190,27 @@ async def submit_invoice_for_approval(
             status_code=502,
             detail=f"Invoice extraction failed: {error}",
         ) from error
+
+    rule_result = validate_invoice_totals(candidate)
+
+    run_status = (
+        "needs_approval"
+        if rule_result.status == "pass"
+        else "held"
+    )
+
     run_id = str(uuid4())
 
     save_approval_run(
         run_id=run_id,
         candidate=candidate.model_dump(mode="json"),
+        status=run_status,
     )
 
     return {
         "run_id": run_id,
-        "status": "needs_approval",
+        "status": run_status,
+        "rule_result": rule_result.model_dump(mode="json"),
         "input": normalized_input.model_dump(mode="json"),
         "candidate": candidate.model_dump(mode="json"),
         "next_action": f"/runs/{run_id}/approve",

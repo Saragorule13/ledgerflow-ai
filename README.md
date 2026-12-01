@@ -19,6 +19,10 @@ The local foundation is working:
 - Approve and reject API actions
 - Pending approval queue endpoint
 - Audit events for posted and rejected invoices
+- Photo and PDF upload validation with a 10 MB limit
+- Typed invoice schemas with Pydantic
+- Fake invoice extraction for repeatable tests
+- SIE Doc Field Extraction for PNG/JPG invoices
 
 ## Run locally
 
@@ -31,6 +35,15 @@ Get-Content db/migrations/001_initial.sql |
 Get-Content db/migrations/002_approval_runs.sql |
   docker exec -i infer-postgres psql -U infer -d infer
 ```
+
+Create `.env` from `.env.example` and add your SIE key:
+
+```env
+DATABASE_URL=postgresql://infer:infer_dev@localhost:5432/infer
+SIE_API_KEY=your_sie_key_here
+```
+
+Never commit `.env` or paste the API key into source files. The current SIE document model is `Qwen/Qwen3.8-27B-FP8`.
 
 Start the API:
 
@@ -46,6 +59,22 @@ Invoke-RestMethod http://127.0.0.1:8000/health
 ```
 
 ## Current demo flow
+
+### Submit a PNG/JPG invoice through SIE
+
+Image invoices use SIE Doc Field Extraction and enter the approval queue:
+
+```powershell
+$submitted = curl.exe -s -X POST `
+  -F "file=@output\pdf\fake_invoice_demo.png;type=image/png" `
+  http://127.0.0.1:8000/inputs/invoice/submit
+
+$submitted
+```
+
+The response contains a typed candidate and a `run_id`. The candidate has `source: "sie"`.
+
+PDF uploads are currently accepted and stored, but use the fake extractor until PDF-to-image conversion is added.
 
 Create a fake invoice candidate:
 
@@ -88,4 +117,4 @@ tests/                  Automated tests
 
 ## Next step
 
-Add invoice photo and PDF upload, then connect extraction results to the existing approval flow.
+Add line-item extraction and confidence handling, then add PDF-to-image conversion so PDFs can use the SIE extractor too.

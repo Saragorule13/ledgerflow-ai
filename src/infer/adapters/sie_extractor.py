@@ -6,7 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from sie_sdk import SIEClient
 
-from infer.schemas.invoice import InvoiceCandidate
+from infer.schemas.invoice import InvoiceCandidate, LineItem
 
 
 load_dotenv()
@@ -25,6 +25,38 @@ EXTRACTION_SCHEMA = {
         "tax_amount": {"type": "string"},
         "total_amount": {"type": "string"},
         "currency": {"type": "string"},
+        "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+        },
+        "line_items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "description": {"type": "string"},
+                    "quantity": {"type": "string"},
+                    "unit_price": {"type": "string"},
+                    "tax_rate": {"type": "string"},
+                    "hsn_code": {"type": "string"},
+                    "confidence": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1,
+                    },
+                },
+                "required": [
+                    "description",
+                    "quantity",
+                    "unit_price",
+                    "tax_rate",
+                    "hsn_code",
+                    "confidence",
+                ],
+            },
+        },
     },
     "required": [
         "supplier_name",
@@ -35,12 +67,20 @@ EXTRACTION_SCHEMA = {
         "tax_amount",
         "total_amount",
         "currency",
+        "confidence",
+        "line_items",
     ],
 }
 
 
-def _money(value: str) -> str:
-    return value.replace(",", "").strip()
+def _clean_number(value: str) -> str:
+    return (
+        value
+        .replace(",", "")
+        .replace("%", "")
+        .replace("₹", "")
+        .strip()
+    )
 
 
 def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
@@ -62,8 +102,10 @@ def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
     )
 
     instruction = (
-        "Extract the invoice fields described by the JSON schema. "
-        "Return only the JSON object."
+        "Extract the invoice header and every line item. "
+        "Return only the JSON object. "
+        "Use strings for money and quantity values. "
+        "Use an empty string when an HSN code is not visible."
     )
 
     prompt = (
@@ -92,7 +134,7 @@ def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
     result = client.chat_completions(
         SIE_MODEL,
         messages,
-        max_completion_tokens=512,
+        max_completion_tokens=768,
         extra_body={
             "temperature": 0,
             "presence_penalty": 0,
@@ -100,7 +142,7 @@ def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
         response_format={
             "type": "json_schema",
             "json_schema": {
-                "name": "invoice_fields",
+                "name": "invoice_with_line_items",
                 "strict": True,
                 "schema": EXTRACTION_SCHEMA,
             },
@@ -115,16 +157,28 @@ def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
 
     fields = json.loads(content)
 
+    line_items = [
+        LineItem(
+            description=item["description"],
+            quantity=_clean_number(item["quantity"]),
+            unit_price=_clean_number(item["unit_price"]),
+            tax_rate=_clean_number(item["tax_rate"]),
+            hsn_code=item["hsn_code"] or None,
+            confidence=item["confidence"],
+        )
+        for item in fields["line_items"]
+    ]
+
     return InvoiceCandidate(
         supplier_name=fields["supplier_name"],
         supplier_gstin=fields["supplier_gstin"],
         invoice_number=fields["invoice_number"],
         invoice_date=fields["invoice_date"],
-        subtotal=_money(fields["subtotal"]),
-        tax_amount=_money(fields["tax_amount"]),
-        total_amount=_money(fields["total_amount"]),
+        subtotal=_clean_number(fields["subtotal"]),
+        tax_amount=_clean_number(fields["tax_amount"]),
+        total_amount=_clean_number(fields["total_amount"]),
         currency=fields["currency"],
-        line_items=[],
-        confidence=1.0,
+        line_items=line_items,
+        confidence=fields["confidence"],
         source="sie",
     )

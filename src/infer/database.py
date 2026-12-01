@@ -36,15 +36,15 @@ def connection() -> Generator[psycopg.Connection, None, None]:
         yield database_connection
 
 
-def save_approval_run(run_id: str, candidate: dict) -> None:
+def save_approval_run(run_id: str, candidate: dict, status: str = "needs_approval") -> None:
     with get_connection() as database_connection:
         with database_connection.cursor() as cursor:
             cursor.execute(
                 """
-                INSERT INTO approval_runs (run_id, candidate)
-                VALUES (%s, %s)
+                INSERT INTO approval_runs (run_id, status, candidate)
+                VALUES (%s, %s, %s)
                 """,
-                (run_id, Json(candidate)),
+                (run_id, status, Json(candidate)),
             )
         database_connection.commit()
 
@@ -112,7 +112,7 @@ def get_pending_approval_runs() -> list[dict]:
                 """
                 SELECT run_id, status, candidate, created_at
                 FROM approval_runs
-                WHERE status = 'needs_approval'
+                WHERE status IN ('needs_approval', 'held')
                 ORDER BY created_at ASC
                 """
             )
