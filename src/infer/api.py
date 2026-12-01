@@ -18,6 +18,9 @@ from infer.adapters.file_upload import (
 from infer.adapters.fake_extractor import extract_invoice
 from infer.adapters.sie_extractor import extract_invoice_with_sie
 from infer.rules.invoice_rules import validate_invoice_totals
+from infer.rules.confidence_rules import (
+    validate_extraction_confidence,
+)
 
 settings = get_settings()
 
@@ -204,11 +207,17 @@ async def submit_invoice_for_approval(
             detail=f"Invoice extraction failed: {error}",
         ) from error
 
-    rule_result = validate_invoice_totals(candidate)
+    totals_result = validate_invoice_totals(candidate)
+    confidence_result = validate_extraction_confidence(candidate)
+
+    all_rules_pass = (
+        totals_result.status == "pass"
+        and confidence_result.status == "pass"
+    )
 
     run_status = (
         "needs_approval"
-        if rule_result.status == "pass"
+        if all_rules_pass
         else "held"
     )
 
@@ -223,7 +232,11 @@ async def submit_invoice_for_approval(
     return {
         "run_id": run_id,
         "status": run_status,
-        "rule_result": rule_result.model_dump(mode="json"),
+        "rule_result": totals_result.model_dump(mode="json"),
+        "rule_results": [
+            totals_result.model_dump(mode="json"),
+            confidence_result.model_dump(mode="json"),
+        ],
         "input": normalized_input.model_dump(mode="json"),
         "candidate": candidate.model_dump(mode="json"),
         "next_action": f"/runs/{run_id}/approve",
