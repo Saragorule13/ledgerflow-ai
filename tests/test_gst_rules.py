@@ -1,0 +1,79 @@
+from decimal import Decimal
+
+from infer.rules.gst_rules import (
+    validate_blocked_categories,
+    validate_gstin_format,
+    validate_mock_gstr_2b,
+)
+from infer.schemas.invoice import InvoiceCandidate, LineItem
+
+
+def make_invoice(
+    gstin: str | None = "27AAAAA0000A1Z5",
+    description: str = "Office stationery bundle",
+) -> InvoiceCandidate:
+    return InvoiceCandidate(
+        supplier_name="Sharma Traders & Co.",
+        supplier_gstin=gstin,
+        invoice_number="DEMO-001",
+        currency="INR",
+        subtotal=Decimal("1000"),
+        tax_amount=Decimal("180"),
+        total_amount=Decimal("1180"),
+        line_items=[
+            LineItem(
+                description=description,
+                quantity=Decimal("2"),
+                unit_price=Decimal("500"),
+                tax_rate=Decimal("18"),
+                hsn_code="4820",
+                confidence=0.95,
+            )
+        ],
+        confidence=0.95,
+        source="sie",
+    )
+
+
+def test_valid_gstin_format_passes():
+    result = validate_gstin_format(make_invoice())
+
+    assert result.status == "pass"
+
+
+def test_invalid_gstin_format_is_held():
+    result = validate_gstin_format(make_invoice(gstin="INVALID"))
+
+    assert result.status == "hold"
+    assert "invalid" in result.reason
+
+
+def test_missing_gstin_is_held():
+    result = validate_gstin_format(make_invoice(gstin=None))
+
+    assert result.status == "hold"
+    assert "missing" in result.reason
+
+
+def test_gstin_missing_from_mock_2b_is_held():
+    result = validate_mock_gstr_2b(
+        make_invoice(gstin="27BBBBB0000B1Z5")
+    )
+
+    assert result.status == "hold"
+    assert "mock GSTR-2B" in result.reason
+
+
+def test_blocked_category_is_held():
+    result = validate_blocked_categories(
+        make_invoice(description="Personal expense reimbursement")
+    )
+
+    assert result.status == "hold"
+    assert "blocked category" in result.reason
+
+
+def test_normal_category_passes():
+    result = validate_blocked_categories(make_invoice())
+
+    assert result.status == "pass"

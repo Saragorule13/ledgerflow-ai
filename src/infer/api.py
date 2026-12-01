@@ -22,6 +22,11 @@ from infer.rules.confidence_rules import (
     validate_extraction_confidence,
 )
 from infer.rules.hsn_rules import validate_invoice_hsn
+from infer.rules.gst_rules import (
+    validate_blocked_categories,
+    validate_gstin_format,
+    validate_mock_gstr_2b,
+)
 from infer.database import (
     check_database,
     get_approval_run,
@@ -221,15 +226,21 @@ async def submit_invoice_for_approval(
     totals_result = validate_invoice_totals(candidate)
     confidence_result = validate_extraction_confidence(candidate)
     hsn_result = validate_invoice_hsn(candidate)
+    gstin_result = validate_gstin_format(candidate)
+    gstr_2b_result = validate_mock_gstr_2b(candidate)
+    blocked_category_result = validate_blocked_categories(candidate)
     party_match = match_party(
-    party_name=candidate.supplier_name,
-    known_parties=get_party_names(),
+        party_name=candidate.supplier_name,
+        known_parties=get_party_names(),
     )
 
     all_rules_pass = (
         totals_result.status == "pass"
         and confidence_result.status == "pass"
         and hsn_result.status == "pass"
+        and gstin_result.status == "pass"
+        and gstr_2b_result.status == "pass"
+        and blocked_category_result.status == "pass"
         and party_match.status == "matched"
     )
 
@@ -255,6 +266,9 @@ async def submit_invoice_for_approval(
             totals_result.model_dump(mode="json"),
             confidence_result.model_dump(mode="json"),
             hsn_result.model_dump(mode="json"),
+            gstin_result.model_dump(mode="json"),
+            gstr_2b_result.model_dump(mode="json"),
+            blocked_category_result.model_dump(mode="json"),
         ],
         "party_match": party_match.model_dump(mode="json"),
         "input": normalized_input.model_dump(mode="json"),

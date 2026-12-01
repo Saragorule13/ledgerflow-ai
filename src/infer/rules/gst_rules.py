@@ -1,0 +1,101 @@
+import re
+from typing import Literal
+
+from pydantic import BaseModel
+
+from infer.schemas.invoice import InvoiceCandidate
+
+
+class GSTRuleResult(BaseModel):
+    rule_name: str
+    status: Literal["pass", "hold"]
+    reason: str
+
+
+GSTIN_PATTERN = re.compile(
+    r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
+)
+
+# Demo-only data. This is not a live GSTR-2B lookup.
+MOCK_GSTR_2B_GSTINS = {
+    "27AAAAA0000A1Z5",
+}
+
+# Demo-only keyword checks. These are not a complete legal ITC engine.
+BLOCKED_CATEGORY_KEYWORDS = {
+    "personal expense",
+    "club membership",
+    "gym membership",
+}
+
+
+def validate_gstin_format(
+    invoice: InvoiceCandidate,
+) -> GSTRuleResult:
+    gstin = invoice.supplier_gstin
+
+    if not gstin:
+        return GSTRuleResult(
+            rule_name="gstin_format",
+            status="hold",
+            reason="Supplier GSTIN is missing.",
+        )
+
+    if not GSTIN_PATTERN.fullmatch(gstin.upper()):
+        return GSTRuleResult(
+            rule_name="gstin_format",
+            status="hold",
+            reason=f"GSTIN format is invalid: {gstin}.",
+        )
+
+    return GSTRuleResult(
+        rule_name="gstin_format",
+        status="pass",
+        reason="Supplier GSTIN matches the expected format.",
+    )
+
+
+def validate_mock_gstr_2b(
+    invoice: InvoiceCandidate,
+) -> GSTRuleResult:
+    gstin = invoice.supplier_gstin
+
+    if gstin not in MOCK_GSTR_2B_GSTINS:
+        return GSTRuleResult(
+            rule_name="gstr_2b_presence",
+            status="hold",
+            reason=(
+                "Supplier invoice is not present in the mock "
+                "GSTR-2B dataset."
+            ),
+        )
+
+    return GSTRuleResult(
+        rule_name="gstr_2b_presence",
+        status="pass",
+        reason="Supplier invoice is present in the mock GSTR-2B dataset.",
+    )
+
+
+def validate_blocked_categories(
+    invoice: InvoiceCandidate,
+) -> GSTRuleResult:
+    for item in invoice.line_items:
+        description = item.description.lower()
+
+        for keyword in BLOCKED_CATEGORY_KEYWORDS:
+            if keyword in description:
+                return GSTRuleResult(
+                    rule_name="blocked_category",
+                    status="hold",
+                    reason=(
+                        f"Line item '{item.description}' matches "
+                        f"demo blocked category '{keyword}'."
+                    ),
+                )
+
+    return GSTRuleResult(
+        rule_name="blocked_category",
+        status="pass",
+        reason="No demo blocked-category keywords were detected.",
+    )
