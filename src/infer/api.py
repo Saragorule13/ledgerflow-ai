@@ -37,6 +37,10 @@ from infer.database import (
     save_approval_run,
 )
 from infer.rules.party_matching import match_party
+from infer.rules.hsn_matching import validate_hsn_predictions
+from infer.adapters.sie_hsn_reranker import (
+    rerank_hsn_candidates,
+)
 
 settings = get_settings()
 
@@ -226,6 +230,7 @@ async def submit_invoice_for_approval(
     totals_result = validate_invoice_totals(candidate)
     confidence_result = validate_extraction_confidence(candidate)
     hsn_result = validate_invoice_hsn(candidate)
+    hsn_prediction_result = validate_hsn_predictions(candidate, reranker=rerank_hsn_candidates)
     gstin_result = validate_gstin_format(candidate)
     gstr_2b_result = validate_mock_gstr_2b(candidate)
     blocked_category_result = validate_blocked_categories(candidate)
@@ -238,6 +243,7 @@ async def submit_invoice_for_approval(
         totals_result.status == "pass"
         and confidence_result.status == "pass"
         and hsn_result.status == "pass"
+        and hsn_prediction_result.status == "pass"
         and gstin_result.status == "pass"
         and gstr_2b_result.status == "pass"
         and blocked_category_result.status == "pass"
@@ -266,6 +272,7 @@ async def submit_invoice_for_approval(
             totals_result.model_dump(mode="json"),
             confidence_result.model_dump(mode="json"),
             hsn_result.model_dump(mode="json"),
+            hsn_prediction_result.model_dump(mode="json"),
             gstin_result.model_dump(mode="json"),
             gstr_2b_result.model_dump(mode="json"),
             blocked_category_result.model_dump(mode="json"),
