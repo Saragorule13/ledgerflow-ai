@@ -6,8 +6,19 @@ from psycopg.types.json import Json
 from infer.config import get_settings
 
 
+def _psycopg_url(database_url: str) -> str:
+    """Convert SQLAlchemy driver URLs into psycopg-compatible URLs."""
+    for sqlalchemy_scheme in (
+        "postgresql+psycopg://",
+        "postgresql+psycopg2://",
+    ):
+        if database_url.startswith(sqlalchemy_scheme):
+            return "postgresql://" + database_url.removeprefix(sqlalchemy_scheme)
+    return database_url
+
+
 def get_connection() -> psycopg.Connection:
-    return psycopg.connect(get_settings().database_url)
+    return psycopg.connect(_psycopg_url(get_settings().database_url))
 
 
 def check_database() -> bool:

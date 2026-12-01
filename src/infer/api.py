@@ -1,6 +1,6 @@
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from infer.config import get_settings
 from infer.database import (
     check_database,
@@ -11,6 +11,11 @@ from infer.database import (
     save_approval_run,
 )
 from infer.graph.fake_invoice import build_candidate, post_to_ledger
+from infer.adapters.file_upload import (
+    UploadValidationError,
+    store_upload,
+)
+from infer.adapters.fake_extractor import extract_invoice
 
 settings = get_settings()
 
@@ -105,3 +110,77 @@ def reject_fake_invoice(run_id: str) -> dict:
 @app.get("/runs/pending")
 def list_pending_runs() -> dict:
     return {"runs": get_pending_approval_runs()}
+
+@app.post("/inputs/invoice")
+async def upload_invoice(file: UploadFile = File(...)) -> dict:
+    content = await file.read()
+
+    try:
+        normalized_input = store_upload(
+            filename=file.filename,
+            content_type=file.content_type,
+            content=content,
+        )
+    except UploadValidationError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    return normalized_input.model_dump(mode="json")
+
+@app.post("/inputs/invoice/extract")
+async def upload_and_extract_invoice(
+    file: UploadFile = File(...),
+) -> dict:
+    content = await file.read()
+
+    try:
+        normalized_input = store_upload(
+            filename=file.filename or "uploaded-file",
+            content_type=file.content_type or "application/octet-stream",
+            content=content,
+        )
+    except UploadValidationError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
+
+    candidate = extract_invoice(normalized_input)
+
+    return {
+        "input": normalized_input.model_dump(mode="json"),
+        "candidate": candidate.model_dump(mode="json"),
+    }
+
+@app.post("/inputs/invoice/submit")
+async def submit_invoice_for_approval(
+    file: UploadFile = File(...),
+) -> dict:
+    content = await file.read()
+
+    try:
+        normalized_input = store_upload(
+            filename=file.filename or "uploaded-file",
+            content_type=file.content_type or "application/octet-stream",
+            content=content,
+        )
+    except UploadValidationError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        ) from error
+
+    candidate = extract_invoice(normalized_input)
+    run_id = str(uuid4())
+
+    save_approval_run(
+        run_id=run_id,
+        candidate=candidate.model_dump(mode="json"),
+    )
+
+    return {
+        "run_id": run_id,
+        "status": "needs_approval",
+        "input": normalized_input.model_dump(mode="json"),
+        "candidate": candidate.model_dump(mode="json"),
+        "next_action": f"/runs/{run_id}/approve",
+    }
