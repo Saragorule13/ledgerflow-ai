@@ -1,0 +1,3 @@
+transaction_date,utr,payer_name,amount,narration
+2026-12-03,UPI-DEMO-001,Sharma Traders & Co.,500.00,Payment for invoice DEMO-001
+2026-12-03,UPI-DEMO-002,Unknown Customer,750.00,Payment received

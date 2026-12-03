@@ -21,8 +21,16 @@ The local foundation is working:
 - Audit events for posted and rejected invoices
 - Photo and PDF upload validation with a 10 MB limit
 - Typed invoice schemas with Pydantic
-- Fake invoice extraction for repeatable tests
-- SIE Doc Field Extraction for PNG/JPG invoices
+- SIE Doc Field Extraction for image and rendered PDF invoices
+- HSN catalog matching and SIE reranking
+- Party matching with ambiguity handling
+- GSTIN, mock GSTR-2B, blocked-category and duplicate-invoice checks
+- UPI/bank CSV parsing and payment-to-invoice matching
+- Partial-payment reminder drafts with approval endpoints
+- Unified invoice and reminder queue at `/approvals/pending`
+- WhatsApp webhook verification, signature validation and message deduplication
+- WhatsApp media URL/bytes download helper and invoice/voice routing
+- 49 repeatable automated tests
 
 ## Run locally
 
@@ -34,6 +42,16 @@ Get-Content db/migrations/001_initial.sql |
 
 Get-Content db/migrations/002_approval_runs.sql |
   docker exec -i infer-postgres psql -U infer -d infer
+
+Get-Content db/migrations/003_payments_and_reminders.sql |
+  docker exec -i infer-postgres psql -U infer -d infer
+```
+
+If `psql` is not installed locally, apply the third migration through the project environment:
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe scripts\apply_migration.py
 ```
 
 Create `.env` from `.env.example` and add your SIE key:
@@ -41,6 +59,8 @@ Create `.env` from `.env.example` and add your SIE key:
 ```env
 DATABASE_URL=postgresql://infer:infer_dev@localhost:5432/infer
 SIE_API_KEY=your_sie_key_here
+WHATSAPP_VERIFY_TOKEN=dev-verify-token
+# WHATSAPP_APP_SECRET=your_meta_app_secret
 ```
 
 Never commit `.env` or paste the API key into source files. The current SIE document model is `Qwen/Qwen3.8-27B-FP8`.
@@ -74,7 +94,7 @@ $submitted
 
 The response contains a typed candidate and a `run_id`. The candidate has `source: "sie"`.
 
-PDF uploads are currently accepted and stored, but use the fake extractor until PDF-to-image conversion is added.
+PDF uploads are rendered to an image and extracted through SIE. The first page is used for this prototype.
 
 Create a fake invoice candidate:
 
@@ -106,6 +126,116 @@ Invoke-RestMethod -Method Post `
   ConvertTo-Json -Depth 10
 ```
 
+### Submit a UPI/bank CSV
+
+The payment path parses transactions, matches them to open invoices and creates an approval-required reminder for partial payments:
+
+```powershell
+$payments = curl.exe -s -X POST `
+  -F "file=@tests\fixtures\demo_payments.csv;type=text/csv" `
+  http://127.0.0.1:8000/inputs/payments/submit |
+  ConvertFrom-Json
+
+$payments | ConvertTo-Json -Depth 10
+```
+
+The demo CSV produces a partial match for `DEMO-001` with an `INR 680.00` balance. Approve the generated reminder:
+
+```powershell
+$reminderId = $payments.payments[0].reminder_id
+
+Invoke-RestMethod -Method Post `
+  -Uri "http://127.0.0.1:8000/reminders/$reminderId/approve" |
+  ConvertTo-Json -Depth 10
+```
+
+View all pending invoice and reminder approvals in one queue:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/approvals/pending |
+  ConvertTo-Json -Depth 10
+```
+
+No WhatsApp message is sent automatically. Approval only changes the reminder state; WhatsApp delivery is the next integration phase.
+
+### Test the WhatsApp webhook locally
+
+Verify the callback challenge:
+
+```powershell
+Invoke-WebRequest `
+  "http://127.0.0.1:8000/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=dev-verify-token&hub.challenge=demo-challenge" |
+  Select-Object -ExpandProperty Content
+```
+
+Post a Meta-style image event:
+
+```powershell
+$payload = @{
+  entry = @(@{
+    changes = @(@{
+      value = @{
+        messages = @(@{
+          from = "919999999999"
+          id = "wamid.demo-001"
+          type = "image"
+          image = @{ id = "media-001" }
+        })
+      }
+    })
+  })
+} | ConvertTo-Json -Depth 10
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://127.0.0.1:8000/webhook/whatsapp" `
+  -ContentType "application/json" `
+  -Body $payload |
+  ConvertTo-Json -Depth 10
+```
+
+The first event is accepted and repeated submissions with the same message ID are marked as duplicates. The normalized message is placed in the local dev inbox and routed to the invoice pipeline for image/document messages or the voice pipeline for audio messages:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/dev/whatsapp/inbox |
+  ConvertTo-Json -Depth 10
+```
+
+When `WHATSAPP_ACCESS_TOKEN` is configured, `download_meta_media` retrieves the media URL and bytes using the Meta Graph API. Outbound WhatsApp replies and the actual background worker remain the next integration step.
+
+For a local end-to-end mock, process a queued image using a local media path:
+
+```powershell
+$messageId = "wamid.demo-001"
+
+$process = @{
+  message_id = $messageId
+  storage_path = (Resolve-Path "output\pdf\fake_invoice_demo.png").Path
+  filename = "fake_invoice_demo.png"
+  mime_type = "image/png"
+} | ConvertTo-Json
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://127.0.0.1:8000/dev/whatsapp/process" `
+  -ContentType "application/json" `
+  -Body $process |
+  ConvertTo-Json -Depth 10
+```
+
+This uses the same invoice submission and approval pipeline as a direct upload. Voice messages are currently held until the speech-to-text phase is implemented.
+
+## Verification
+
+Run the complete local test suite:
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+The suite covers upload validation, PDF rendering, extraction schemas, invoice rules, GST/ITC checks, HSN matching, party matching, payment parsing, payment matching, reminders and the unified approval queue.
+
 ## Project structure
 
 ```text
@@ -117,4 +247,4 @@ tests/                  Automated tests
 
 ## Next step
 
-Add line-item extraction and confidence handling, then add PDF-to-image conversion so PDFs can use the SIE extractor too.
+Connect the unified approval queue to WhatsApp or a small approval page. The core invoice and payment pipeline is complete locally; the next work is messaging, voice-note input and production hardening.

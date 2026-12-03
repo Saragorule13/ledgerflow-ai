@@ -141,3 +141,176 @@ def get_party_names() -> list[str]:
             rows = cursor.fetchall()
 
     return [row[0] for row in rows]
+
+
+def get_open_invoices() -> list[dict]:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT DISTINCT ON (invoice_number)
+                    invoice_number, total_amount, raw_json
+                FROM invoices
+                WHERE status IN ('candidate', 'posted')
+                  AND invoice_number IS NOT NULL
+                ORDER BY invoice_number, created_at DESC
+                """
+            )
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "invoice_number": row[0],
+            "total_amount": row[1],
+            "supplier_name": (row[2] or {}).get("supplier_name", "Unknown"),
+        }
+        for row in rows
+    ]
+
+
+def get_existing_invoice_keys() -> list[dict]:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT invoice_number, raw_json
+                FROM invoices
+                WHERE status IN ('candidate', 'posted')
+                  AND invoice_number IS NOT NULL
+                """
+            )
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "invoice_number": row[0],
+            "supplier_name": (row[1] or {}).get(
+                "supplier_name",
+                (row[1] or {}).get("supplier", ""),
+            ),
+        }
+        for row in rows
+    ]
+
+
+def save_payment_match(payment, match) -> int:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO payments (
+                    transaction_date, utr, payer_name, amount, narration,
+                    match_status, matched_invoice_number, invoice_total,
+                    amount_due, match_reason
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (utr) DO UPDATE SET
+                    match_status = EXCLUDED.match_status,
+                    matched_invoice_number = EXCLUDED.matched_invoice_number,
+                    invoice_total = EXCLUDED.invoice_total,
+                    amount_due = EXCLUDED.amount_due,
+                    match_reason = EXCLUDED.match_reason
+                RETURNING id
+                """,
+                (
+                    payment.transaction_date,
+                    payment.utr,
+                    payment.payer_name,
+                    payment.amount,
+                    payment.narration,
+                    match.status,
+                    match.invoice_number,
+                    match.invoice_total,
+                    match.amount_due,
+                    match.reason,
+                ),
+            )
+            payment_id = cursor.fetchone()[0]
+        database_connection.commit()
+
+    return payment_id
+
+
+def save_reminder_draft(payment_id: int, invoice_number: str, message: str) -> int:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO reminder_drafts (payment_id, invoice_number, message)
+                VALUES (%s, %s, %s)
+                RETURNING id
+                """,
+                (payment_id, invoice_number, message),
+            )
+            reminder_id = cursor.fetchone()[0]
+        database_connection.commit()
+
+    return reminder_id
+
+
+def get_reminder_draft(reminder_id: int) -> dict | None:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, payment_id, invoice_number, message, status
+                FROM reminder_drafts
+                WHERE id = %s
+                """,
+                (reminder_id,),
+            )
+            row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return {
+        "id": row[0],
+        "payment_id": row[1],
+        "invoice_number": row[2],
+        "message": row[3],
+        "status": row[4],
+    }
+
+
+def get_pending_reminder_drafts() -> list[dict]:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT id, payment_id, invoice_number, message, status, created_at
+                FROM reminder_drafts
+                WHERE status = 'needs_approval'
+                ORDER BY created_at ASC
+                """
+            )
+            rows = cursor.fetchall()
+
+    return [
+        {
+            "reminder_id": row[0],
+            "payment_id": row[1],
+            "invoice_number": row[2],
+            "message": row[3],
+            "status": row[4],
+            "created_at": row[5].isoformat(),
+            "next_action": f"/reminders/{row[0]}/approve",
+        }
+        for row in rows
+    ]
+
+
+def mark_reminder_decided(reminder_id: int, status: str) -> None:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE reminder_drafts
+                SET status = %s, decided_at = now()
+                WHERE id = %s AND status = 'needs_approval'
+                """,
+                (status, reminder_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Reminder is missing or is no longer pending")
+        database_connection.commit()

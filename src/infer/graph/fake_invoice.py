@@ -12,7 +12,6 @@ class InvoiceState(TypedDict, total=False):
     run_id: str
     candidate: dict[str, Any]
     status: str
-    approval_comment: str
 
 
 def build_candidate(state: InvoiceState) -> dict[str, Any]:
@@ -42,6 +41,7 @@ def approval_gate(state: InvoiceState) -> dict[str, Any]:
 
 def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
     candidate = state["candidate"]
+
     with get_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -60,7 +60,9 @@ def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
                     Json(candidate),
                 ),
             )
+
             invoice_row = cursor.fetchone()
+
             cursor.execute(
                 """
                 INSERT INTO audit_events (run_id, event_type, payload)
@@ -69,20 +71,30 @@ def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
                 (
                     state["run_id"],
                     "invoice_posted",
-                    Json({"invoice_id": invoice_row[0] if invoice_row else None}),
+                    Json(
+                        {
+                            "invoice_id": invoice_row[0]
+                            if invoice_row
+                            else None
+                        }
+                    ),
                 ),
             )
+
         connection.commit()
+
     return {"status": "posted"}
 
 
-_builder = StateGraph(InvoiceState)
-_builder.add_node("build_candidate", build_candidate)
-_builder.add_node("approval_gate", approval_gate)
-_builder.add_node("post_to_ledger", post_to_ledger)
-_builder.add_edge(START, "build_candidate")
-_builder.add_edge("build_candidate", "approval_gate")
-_builder.add_edge("approval_gate", "post_to_ledger")
-_builder.add_edge("post_to_ledger", END)
+builder = StateGraph(InvoiceState)
 
-graph = _builder.compile(checkpointer=MemorySaver())
+builder.add_node("build_candidate", build_candidate)
+builder.add_node("approval_gate", approval_gate)
+builder.add_node("post_to_ledger", post_to_ledger)
+
+builder.add_edge(START, "build_candidate")
+builder.add_edge("build_candidate", "approval_gate")
+builder.add_edge("approval_gate", "post_to_ledger")
+builder.add_edge("post_to_ledger", END)
+
+graph = builder.compile(checkpointer=MemorySaver())
