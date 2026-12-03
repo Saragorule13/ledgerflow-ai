@@ -30,7 +30,14 @@ The local foundation is working:
 - Unified invoice and reminder queue at `/approvals/pending`
 - WhatsApp webhook verification, signature validation and message deduplication
 - WhatsApp media URL/bytes download helper and invoice/voice routing
-- 49 repeatable automated tests
+- WhatsApp approval message payloads and Approve/Reject reply parsing
+- Voice-note normalization with ffmpeg support
+- English, Hinglish and Hindi reply drafts
+- Outgoing-message guardrails and PII redaction helpers
+- Persistent LangGraph approval workflow with PostgreSQL checkpoints
+- Extracted invoice candidates enter the persistent graph before approval
+- Payment reminders use the same persistent graph and thread-based approval
+- 60 repeatable automated tests
 
 ## Run locally
 
@@ -225,6 +232,33 @@ Invoke-RestMethod `
 
 This uses the same invoice submission and approval pipeline as a direct upload. Voice messages are currently held until the speech-to-text phase is implemented.
 
+Approval replies can be simulated locally with the same button ID format used by WhatsApp:
+
+```powershell
+$reply = @{
+  entry = @(@{
+    changes = @(@{
+      value = @{
+        messages = @(@{
+          interactive = @{
+            button_reply = @{ id = "approve:reminder-1" }
+          }
+        })
+      }
+    })
+  })
+} | ConvertTo-Json -Depth 10
+
+Invoke-RestMethod `
+  -Method Post `
+  -Uri "http://127.0.0.1:8000/dev/whatsapp/approval-reply" `
+  -ContentType "application/json" `
+  -Body $reply |
+  ConvertTo-Json -Depth 10
+```
+
+The live sender helper is ready for a configured Meta access token and phone-number ID; local development does not send external messages. Voice notes are normalized to WAV and transcribed through SIE's `nvidia/parakeet-tdt-0.6b-v3` extractor.
+
 ## Verification
 
 Run the complete local test suite:
@@ -235,6 +269,8 @@ $env:PYTHONPATH = "src"
 ```
 
 The suite covers upload validation, PDF rendering, extraction schemas, invoice rules, GST/ITC checks, HSN matching, party matching, payment parsing, payment matching, reminders and the unified approval queue.
+
+Invoice approval runs use a PostgreSQL-backed LangGraph checkpointer. The graph pauses at the approval interrupt and resumes with the same `run_id` when `/approve` or `/reject` is called, so the state survives an API restart.
 
 ## Project structure
 

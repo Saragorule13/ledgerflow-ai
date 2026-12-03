@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 from uuid import uuid4
 from infer.adapters.pdf_renderer import render_pdf_pages
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from langgraph.types import Command
 from fastapi.responses import PlainTextResponse
 from infer.config import get_settings
 from infer.database import (
@@ -58,6 +60,12 @@ from infer.rules.duplicate_rules import ExistingInvoice, validate_duplicate_invo
 from infer.adapters.whatsapp import parse_meta_message, verify_meta_signature
 from infer.adapters.whatsapp_routing import route_inbound_message
 from infer.schemas.inbound import InboundMessage
+from infer.schemas.invoice import NormalizedInput
+from infer.adapters.whatsapp_outbound import parse_approval_reply
+from infer.adapters.voice_notes import normalize_voice_note
+from infer.adapters.sie_transcriber import transcribe_voice_note
+from infer.rules.reply_rules import detect_reply_language
+from infer.graph.runtime import graph_lifespan
 
 settings = get_settings()
 SEEN_WHATSAPP_MESSAGE_IDS: set[str] = set()
@@ -66,6 +74,7 @@ WHATSAPP_INBOUND_QUEUE: list[dict] = []
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
+    lifespan=graph_lifespan,
 )
 
 
@@ -146,20 +155,23 @@ async def process_dev_whatsapp_message(payload: dict) -> dict:
             "reason": "This message type has no processing pipeline yet.",
         }
 
-    if route == "voice":
-        return {
-            "status": "held",
-            "message_id": message_id,
-            "route": route,
-            "reason": "Voice-note extraction is not implemented yet.",
-        }
-
     class LocalUpload:
         filename = payload.get("filename") or path.name
         content_type = payload.get("mime_type") or "application/octet-stream"
 
         async def read(self):
             return path.read_bytes()
+
+    if route == "voice":
+        normalized_audio = normalize_voice_note(path, Path("data/media/voice"))
+        transcript = transcribe_voice_note(normalized_audio)
+        return {
+            "status": "processed",
+            "message_id": message_id,
+            "route": route,
+            "transcript": transcript,
+            "language": detect_reply_language(transcript),
+        }
 
     if path.suffix.lower() == ".csv":
         result = await submit_payments_for_matching(LocalUpload())
@@ -172,6 +184,38 @@ async def process_dev_whatsapp_message(payload: dict) -> dict:
         "route": route,
         "result": result,
     }
+
+
+@app.post("/dev/whatsapp/approval-reply")
+def process_dev_whatsapp_approval_reply(payload: dict) -> dict:
+    try:
+        approval_id, decision = parse_approval_reply(payload)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    if approval_id.startswith("reminder-"):
+        try:
+            reminder_id = int(approval_id.removeprefix("reminder-"))
+        except ValueError as error:
+            raise HTTPException(status_code=400, detail="Invalid reminder approval ID") from error
+
+        result = (
+            approve_reminder(reminder_id)
+            if decision == "approve"
+            else reject_reminder(reminder_id)
+        )
+        return {"decision": decision, "result": result}
+
+    if approval_id.startswith("invoice-"):
+        run_id = approval_id.removeprefix("invoice-")
+        result = (
+            approve_fake_invoice(run_id)
+            if decision == "approve"
+            else reject_fake_invoice(run_id)
+        )
+        return {"decision": decision, "result": result}
+
+    raise HTTPException(status_code=400, detail="Unsupported approval ID")
 
 
 @app.get("/")
@@ -196,13 +240,25 @@ def health() -> dict[str, str]:
 @app.post("/runs/fake-invoice")
 def create_fake_invoice_run() -> dict:
     run_id = str(uuid4())
-    result = build_candidate({"run_id": run_id})
+    fake_input = NormalizedInput(
+        source_type="pdf",
+        filename="fake_invoice_demo.pdf",
+        mime_type="application/pdf",
+        storage_path="data/media/fake_invoice_demo.pdf",
+        received_at=datetime.now(timezone.utc),
+    )
+    candidate = extract_invoice(fake_input).model_dump(mode="json")
+    config = {"configurable": {"thread_id": run_id}}
+    result = app.state.invoice_graph.invoke(
+        {"run_id": run_id, "candidate": candidate},
+        config,
+    )
     save_approval_run(run_id, result["candidate"])
 
     return {
         "run_id": run_id,
-        "status": result.get("status"),
-        "candidate": result.get("candidate"),
+        "status": "needs_approval",
+        "candidate": result["candidate"],
         "next_action": f"/runs/{run_id}/approve",
     }
 
@@ -218,17 +274,15 @@ def approve_fake_invoice(run_id: str) -> dict:
             detail=f"Run is already {approval_run['status']}",
         )
 
-    post_to_ledger(
-        {
-            "run_id": run_id,
-            "candidate": approval_run["candidate"],
-        }
+    result = app.state.invoice_graph.invoke(
+        Command(resume={"approved": True}),
+        {"configurable": {"thread_id": run_id}},
     )
     mark_approval_run_posted(run_id)
 
     return {
         "run_id": run_id,
-        "status": "posted",
+        "status": result.get("status", "posted"),
         "candidate": approval_run["candidate"],
     }
 
@@ -245,13 +299,17 @@ def reject_fake_invoice(run_id: str) -> dict:
         )
 
     try:
+        result = app.state.invoice_graph.invoke(
+            Command(resume={"approved": False}),
+            {"configurable": {"thread_id": run_id}},
+        )
         mark_approval_run_rejected(run_id)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
     return {
         "run_id": run_id,
-        "status": "rejected",
+        "status": result.get("status", "rejected"),
         "candidate": approval_run["candidate"],
     }
 
@@ -413,6 +471,15 @@ async def submit_invoice_for_approval(
         status=run_status,
     )
 
+    if run_status == "needs_approval":
+        app.state.invoice_graph.invoke(
+            {
+                "run_id": run_id,
+                "candidate": candidate.model_dump(mode="json"),
+            },
+            {"configurable": {"thread_id": run_id}},
+        )
+
     return {
         "run_id": run_id,
         "status": run_status,
@@ -461,6 +528,18 @@ async def submit_payments_for_matching(file: UploadFile = File(...)) -> dict:
                 message=reminder,
             )
 
+        if reminder_id is not None:
+            app.state.invoice_graph.invoke(
+                {
+                    "run_id": f"reminder-{reminder_id}",
+                    "input_type": "payment",
+                    "payment": payment.model_dump(mode="json"),
+                    "payment_match": match.model_dump(mode="json"),
+                    "reminder_id": reminder_id,
+                },
+                {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
+            )
+
         results.append(
             {
                 "payment_id": payment_id,
@@ -490,6 +569,10 @@ def approve_reminder(reminder_id: int) -> dict:
         )
 
     try:
+        app.state.invoice_graph.invoke(
+            Command(resume={"approved": True}),
+            {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
+        )
         mark_reminder_decided(reminder_id, "approved")
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -509,6 +592,10 @@ def reject_reminder(reminder_id: int) -> dict:
         )
 
     try:
+        app.state.invoice_graph.invoke(
+            Command(resume={"approved": False}),
+            {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
+        )
         mark_reminder_decided(reminder_id, "rejected")
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error

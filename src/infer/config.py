@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     whatsapp_verify_token: str = "dev-verify-token"
     whatsapp_app_secret: str | None = None
     whatsapp_access_token: str | None = None
+    whatsapp_phone_number_id: str | None = None
     whatsapp_graph_api_version: str = "v24.0"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

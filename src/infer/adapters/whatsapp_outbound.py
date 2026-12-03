@@ -1,0 +1,85 @@
+import json
+import urllib.request
+from typing import Any, Literal
+
+from infer.rules.reply_rules import validate_outgoing_message
+
+
+class WhatsAppOutboundError(RuntimeError):
+    """Raised when an outbound WhatsApp message cannot be sent."""
+
+
+def build_approval_message(
+    recipient: str,
+    approval_id: str,
+    summary: str,
+) -> dict[str, Any]:
+    guard = validate_outgoing_message(summary)
+    if guard.status == "hold":
+        raise WhatsAppOutboundError(guard.reason)
+
+    return {
+        "messaging_product": "whatsapp",
+        "to": recipient,
+        "type": "interactive",
+        "interactive": {
+            "type": "button",
+            "body": {"text": summary},
+            "action": {
+                "buttons": [
+                    {
+                        "type": "reply",
+                        "reply": {
+                            "id": f"approve:{approval_id}",
+                            "title": "Approve",
+                        },
+                    },
+                    {
+                        "type": "reply",
+                        "reply": {
+                            "id": f"reject:{approval_id}",
+                            "title": "Reject",
+                        },
+                    },
+                ]
+            },
+        },
+    }
+
+
+def parse_approval_reply(payload: dict[str, Any]) -> tuple[str, Literal["approve", "reject"]]:
+    try:
+        reply_id = payload["entry"][0]["changes"][0]["value"]["messages"][0][
+            "interactive"
+        ]["button_reply"]["id"]
+        decision, approval_id = reply_id.split(":", maxsplit=1)
+    except (KeyError, IndexError, TypeError, ValueError) as error:
+        raise ValueError("Payload does not contain an approval button reply.") from error
+
+    if decision not in {"approve", "reject"} or not approval_id:
+        raise ValueError("Approval button reply is invalid.")
+
+    return approval_id, decision
+
+
+def send_meta_message(
+    phone_number_id: str,
+    access_token: str,
+    message: dict[str, Any],
+    graph_api_version: str = "v24.0",
+) -> dict[str, Any]:
+    request = urllib.request.Request(
+        f"https://graph.facebook.com/{graph_api_version}/{phone_number_id}/messages",
+        data=json.dumps(message).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise WhatsAppOutboundError("Could not send WhatsApp message.") from error
