@@ -4801,3 +4801,150 @@ a.timeline-link:hover {
     scroll-behavior: auto !important;
   }
 }
+
+/* ----------------------------------------------------------------------------
+   TallyPrime Export
+   ------------------------------------------------------------------------- */
+
+.tag-warning {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.tag-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.tally-panel,
+.tally-details {
+  display: grid;
+  gap: 12px;
+}
+
+.tally-file {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.tally-file > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.mapping-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.mapping-list div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.mapping-list dt {
+  color: var(--text-3);
+}
+
+.mapping-list dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: right;
+}
+
+.blocker-list,
+.warning-list,
+.export-history,
+.tally-items {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.blocker-list li::before {
+  content: "• ";
+}
+
+.warning-list li {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  color: #7a4205;
+}
+
+.warning-list svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.export-history li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.tally-items li {
+  display: grid;
+  gap: 2px;
+}
+
+.supplier-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.chat-document {
+  display: grid;
+  gap: 6px;
+  padding: 6px 6px 2px;
+}
+
+.chat-document .doc-attachment {
+  width: 100%;
+  text-decoration: none;
+  color: inherit;
+}
+
+.chat-document a.chat-btn {
+  text-decoration: none;
+}
+
+.doc-icon.xml {
+  background: #2f6fde;
+}
+
+.doc-icon.json {
+  background: #8a4fd6;
+}
+
+.doc-download {
+  margin-left: auto;
+  color: var(--wa-muted);
+  flex: none;
+}
+
+@media (max-width: 760px) {
+  .supplier-form {
+    grid-template-columns: 1fr;
+  }
+}

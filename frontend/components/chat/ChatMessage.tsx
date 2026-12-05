@@ -242,11 +242,13 @@ function ApprovalRequestCard({
   onApprove,
   onReject,
   onReview,
+  onExportTally,
 }: {
   message: Extract<Message, { kind: "approval" }>;
   onApprove: (invoice: InvoiceSummary, held: boolean) => void;
   onReject: (invoice: InvoiceSummary) => void;
   onReview: (invoice: InvoiceSummary) => void;
+  onExportTally: (invoice: InvoiceSummary) => void;
 }) {
   const { isActionPending } = useChat();
   const status = useLiveRunStatus(message.invoice);
@@ -272,9 +274,23 @@ function ApprovalRequestCard({
         </ul>
       )}
       {decided ? (
-        <p className={`chat-decision tone-${statusMeta(status).tone}`}>
-          <Icon name={status === "posted" ? "checkCircle" : "xCircle"} size={14} /> {status === "posted" ? "Approved and posted to the ledger" : `Invoice ${statusMeta(status).label.toLowerCase()}`}
-        </p>
+        <>
+          <p className={`chat-decision tone-${statusMeta(status).tone}`}>
+            <Icon name={status === "posted" ? "checkCircle" : "xCircle"} size={14} /> {status === "posted" ? "Approved and posted to the ledger" : `Invoice ${statusMeta(status).label.toLowerCase()}`}
+          </p>
+          {status === "posted" && (
+            <div className="chat-card-actions">
+              <button
+                type="button"
+                className="chat-btn primary"
+                disabled={Boolean(message.demo) || !message.invoice.runId || isActionPending(`tally:${message.invoice.runId}`)}
+                onClick={() => onExportTally(message.invoice)}
+              >
+                <Icon name="download" size={14} /> Export approved invoice to TallyPrime
+              </button>
+            </div>
+          )}
+        </>
       ) : (
         <div className="chat-card-actions">
           <button type="button" className="chat-btn primary" disabled={disabled} onClick={() => onApprove(message.invoice, status === "held")}>
@@ -380,6 +396,48 @@ function ReminderCard({
   );
 }
 
+function DocumentCard({ message, onViewExport }: { message: Extract<Message, { kind: "document" }>; onViewExport: (exportId: number) => void }) {
+  const isJson = message.fileType === "application/json";
+  const downloadable = Boolean(message.downloadUrl) && !message.demo;
+  return (
+    <div className="chat-document">
+      <a
+        className={`doc-attachment ${downloadable ? "" : "static"}`}
+        href={downloadable ? message.downloadUrl : undefined}
+        download={downloadable ? message.fileName : undefined}
+        aria-label={downloadable ? `Download ${message.fileName}` : message.fileName}
+        onClick={(event) => {
+          if (!downloadable) event.preventDefault();
+        }}
+      >
+        <span className={`doc-icon ${isJson ? "json" : "xml"}`} aria-hidden="true">{isJson ? "JSON" : "XML"}</span>
+        <span className="doc-text">
+          <span className="doc-name">{message.fileName}</span>
+          <span className="doc-meta">
+            TallyPrime voucher · {formatBytes(message.fileSize)}
+            {message.invoiceNumber ? ` · ${message.invoiceNumber}` : ""}
+          </span>
+        </span>
+        {downloadable && <Icon name="download" size={18} className="doc-download" />}
+      </a>
+      <div className="chat-card-actions">
+        {downloadable ? (
+          <a className="chat-btn primary" href={message.downloadUrl} download={message.fileName}>
+            <Icon name="download" size={14} /> Download file
+          </a>
+        ) : (
+          <button type="button" className="chat-btn primary" disabled>
+            <Icon name="download" size={14} /> Download file
+          </button>
+        )}
+        <button type="button" className="chat-btn" disabled={!message.exportId || message.demo} onClick={() => message.exportId && onViewExport(message.exportId)}>
+          <Icon name="eye" size={14} /> View export details
+        </button>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Dispatcher
 // ---------------------------------------------------------------------------
@@ -393,6 +451,8 @@ export type ChatMessageHandlers = {
   onApproveReminder: (reminderId: number, payer: string) => void;
   onPreviewReminder: (text: string) => void;
   onRetry: (messageId: string) => void;
+  onExportTally: (invoice: InvoiceSummary) => void;
+  onViewExport: (exportId: number) => void;
 };
 
 export const ChatMessageView = memo(function ChatMessageView({ message, handlers, highlight }: { message: Message; handlers: ChatMessageHandlers; highlight?: string }) {
@@ -455,7 +515,7 @@ export const ChatMessageView = memo(function ChatMessageView({ message, handlers
     case "approval":
       return (
         <Bubble side="in" wide tone="card">
-          <ApprovalRequestCard message={message} onApprove={handlers.onApprove} onReject={handlers.onReject} onReview={handlers.onReviewInvoice} />
+          <ApprovalRequestCard message={message} onApprove={handlers.onApprove} onReject={handlers.onReject} onReview={handlers.onReviewInvoice} onExportTally={handlers.onExportTally} />
           <Meta at={message.at} language={message.language} demo={message.demo} />
         </Bubble>
       );
@@ -471,6 +531,13 @@ export const ChatMessageView = memo(function ChatMessageView({ message, handlers
         <Bubble side="in" wide tone="card">
           <ReminderCard message={message} onApprove={handlers.onApproveReminder} onPreview={handlers.onPreviewReminder} />
           <Meta at={message.at} demo={message.demo} />
+        </Bubble>
+      );
+    case "document":
+      return (
+        <Bubble side="in" wide tone="card">
+          <DocumentCard message={message} onViewExport={handlers.onViewExport} />
+          <Meta at={message.createdAt} demo={message.demo} />
         </Bubble>
       );
     case "error":

@@ -445,10 +445,13 @@ const AUDIT_EVENT_META: Record<string, { title: string; category: ActivityCatego
   invoice_hold_overridden: { title: "Hold overridden", category: "approval", tone: "warning", status: "needs_approval" },
   reminder_approved: { title: "Reminder approved", category: "approval", tone: "success", status: "approved" },
   reminder_rejected: { title: "Reminder rejected", category: "rejection", tone: "danger", status: "rejected" },
+  tally_export_created: { title: "Exported to TallyPrime", category: "posting", tone: "success", status: "processed" },
+  tally_settings_updated: { title: "TallyPrime mapping updated", category: "approval", tone: "info", status: "processed" },
 };
 
 function runHref(runId: string): string | null {
   if (runId.startsWith("reminder-")) return "/payments";
+  if (runId === "tally-settings") return "/settings#tally";
   return `/invoices/${encodeURIComponent(runId)}`;
 }
 

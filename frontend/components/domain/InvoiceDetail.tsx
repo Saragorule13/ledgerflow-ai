@@ -14,6 +14,7 @@ import { KeyValue } from "../ui/Layout";
 import { ActivityTimeline, type TimelineEntry } from "./ActivityTimeline";
 import { RunActions } from "./ApprovalActions";
 import { RuleResultList } from "./RuleResultList";
+import { TallyExportPanel } from "./TallyExport";
 
 export function InvoicePreview({ preview }: { preview: FilePreview | null }) {
   if (!preview) {
@@ -292,6 +293,8 @@ export function InvoiceDetail({
           )}
         </section>
       </div>
+
+      {detail.status === "posted" && <TallyExportPanel runId={detail.run_id} />}
 
       {showActions && (detail.status === "needs_approval" || detail.status === "held") && (
         <div className="invoice-detail-actions">

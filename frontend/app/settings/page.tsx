@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { TallyMappingSettings } from "../../components/domain/TallyExport";
 import { StatusBadge } from "../../components/ui/Badges";
 import { ConfirmationDialog } from "../../components/ui/Dialogs";
 import { Icon } from "../../components/ui/Icon";
@@ -71,6 +72,12 @@ export default function SettingsPage() {
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmArchive(true)}>
               <Icon name="layers" size={14} /> Archive demo runs
             </button>
+          </Card>
+
+          <Card title="TallyPrime" subtitle="Ledger names used in exported purchase vouchers">
+            <div id="tally">
+              <TallyMappingSettings />
+            </div>
           </Card>
 
           <Card title="Operator" subtitle="Authentication">

@@ -210,6 +210,91 @@ export type SimulatedUploadResult = {
   result?: SubmitInvoiceResult;
 };
 
+// --- TallyPrime Export ------------------------------------------------------
+
+export type TallyFormat = "xml" | "json";
+
+export type MappedValue = { value: string | null; source: "supplier" | "company" | "default" | "missing"; is_default: boolean };
+
+export type TallyMapping = Record<
+  | "company_name"
+  | "company_gstin"
+  | "supplier_ledger"
+  | "voucher_type"
+  | "purchase_ledger"
+  | "cgst_ledger"
+  | "sgst_ledger"
+  | "igst_ledger"
+  | "round_off_ledger",
+  MappedValue
+>;
+
+export type TallyExportSummary = {
+  run_id: string;
+  invoice_number: string;
+  invoice_date: string;
+  supplier_name: string;
+  supplier_gstin: string | null;
+  currency: string;
+  subtotal: string;
+  tax_amount: string;
+  total_amount: string;
+  voucher_type: string;
+  tax_mode: "intra_state" | "inter_state";
+  company_name: string | null;
+  ledger_entries: { ledger: string; role: string; debit: string | null; credit: string | null }[];
+  line_items: { description: string; hsn_code: string | null; quantity: string; unit_price: string; tax_rate: string; amount: string }[];
+  mapping: TallyMapping;
+  defaults_used: string[];
+  experimental: boolean;
+};
+
+export type TallyExport = {
+  export_id: number;
+  run_id: string;
+  invoice_number: string;
+  format: TallyFormat;
+  file_name: string;
+  mime_type: "application/xml" | "application/json";
+  size_bytes: number;
+  sha256: string;
+  summary: TallyExportSummary;
+  created_by: string;
+  created_at: string;
+  download_url: string;
+  warnings?: string[];
+};
+
+export type TallyPreview = {
+  run_id: string;
+  format: TallyFormat;
+  eligible: boolean;
+  blockers: string[];
+  warnings: string[];
+  mapping: TallyMapping;
+  preview: { file_name: string; size_bytes: number; summary: TallyExportSummary } | null;
+  exports: TallyExport[];
+};
+
+export type TallySettings = {
+  company_name: string | null;
+  company_gstin: string | null;
+  voucher_type: string | null;
+  purchase_ledger: string | null;
+  cgst_ledger: string | null;
+  sgst_ledger: string | null;
+  igst_ledger: string | null;
+  round_off_ledger: string | null;
+  updated_at: string | null;
+};
+
+export type TallySupplierLedger = { supplier_key: string; supplier_name: string; supplier_ledger: string; purchase_ledger: string | null; updated_at: string };
+
+/** Browser URL for a stored export file (through the /backend proxy). */
+export function tallyDownloadUrl(exportId: number): string {
+  return `${API_BASE}/tally-exports/${exportId}/download`;
+}
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -218,12 +303,21 @@ export class ApiError extends Error {
   /** `network` means the backend could not be reached at all. */
   readonly kind: "network" | "http";
   readonly status: number;
+  /** Structured `detail` from FastAPI, e.g. export blockers. */
+  readonly detail: unknown;
 
-  constructor(kind: "network" | "http", status: number, message: string) {
+  constructor(kind: "network" | "http", status: number, message: string, detail: unknown = null) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
+    this.detail = detail;
+  }
+
+  /** Reasons the backend refused a TallyPrime export (HTTP 409). */
+  get blockers(): string[] {
+    const detail = this.detail as { blockers?: unknown } | null;
+    return Array.isArray(detail?.blockers) ? detail!.blockers.map(String) : [];
   }
 
   get backendUnavailable(): boolean {
@@ -234,10 +328,15 @@ export class ApiError extends Error {
 
 export const BACKEND_UNAVAILABLE = "Backend unavailable. Start the FastAPI server on port 8000 and try again.";
 
+function rawDetail(body: unknown): unknown {
+  return body && typeof body === "object" && "detail" in body ? (body as { detail: unknown }).detail : null;
+}
+
 function detailFrom(body: unknown, fallback: string): string {
   if (body && typeof body === "object" && "detail" in body) {
     const detail = (body as { detail: unknown }).detail;
     if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && "message" in detail) return String((detail as { message: unknown }).message);
     if (Array.isArray(detail)) {
       return detail
         .map((item) => (item && typeof item === "object" && "msg" in item ? String((item as { msg: unknown }).msg) : String(item)))
@@ -271,10 +370,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const fallback = response.status >= 500 ? `Server error (HTTP ${response.status}).` : `Request failed (HTTP ${response.status}).`;
-    throw new ApiError("http", response.status, detailFrom(body, fallback));
+    throw new ApiError("http", response.status, detailFrom(body, fallback), rawDetail(body));
   }
   return body as T;
 }
+
+const putJson = <T>(path: string, payload: unknown) =>
+  request<T>(path, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
 
 const postJson = <T>(path: string, payload?: unknown) =>
   request<T>(path, {
@@ -315,7 +417,7 @@ export function uploadFile<T>(
         return;
       }
       const fallback = xhr.status >= 500 ? `Server error (HTTP ${xhr.status}).` : `Upload failed (HTTP ${xhr.status}).`;
-      reject(new ApiError("http", xhr.status, detailFrom(body, fallback)));
+      reject(new ApiError("http", xhr.status, detailFrom(body, fallback), rawDetail(body)));
     };
     signal?.addEventListener("abort", () => xhr.abort());
     const form = new FormData();
@@ -356,4 +458,16 @@ export const api = {
     postJson<ChatReply>("/dev/chat/simulate", { message, ...context }),
   simulateUpload: (file: File, onProgress?: (fraction: number) => void) =>
     uploadFile<SimulatedUploadResult>("/dev/chat/simulate/upload", file, onProgress),
+
+  tallyPreview: (runId: string, format: TallyFormat = "xml") =>
+    request<TallyPreview>(`/runs/${encodeURIComponent(runId)}/tally-export?format=${format}`),
+  createTallyExport: (runId: string, format: TallyFormat = "xml") =>
+    postJson<TallyExport>(`/runs/${encodeURIComponent(runId)}/tally-export`, { format }),
+  tallyExport: (exportId: number) => request<TallyExport>(`/tally-exports/${exportId}`),
+  tallySettings: () =>
+    request<{ settings: TallySettings; defaults: Record<string, string>; suppliers: TallySupplierLedger[] }>("/tally/settings"),
+  saveTallySettings: (settings: Partial<TallySettings>) =>
+    putJson<{ settings: TallySettings; defaults: Record<string, string> }>("/tally/settings", settings),
+  saveTallySupplier: (supplier: { supplier_name: string; supplier_ledger: string; purchase_ledger?: string | null }) =>
+    putJson<{ suppliers: TallySupplierLedger[] }>("/tally/suppliers", supplier),
 };

@@ -9,6 +9,7 @@ import { invoiceBalance, statusMeta, supplierName } from "../../lib/domain";
 import { formatINR, formatRelative, formatTime, maskPhone, toNumber } from "../../lib/format";
 import type { FilePreview } from "../../lib/previews";
 import { InvoiceDetail, InvoicePreview } from "../domain/InvoiceDetail";
+import { TallyExportDetails } from "../domain/TallyExport";
 import { RuleResultList } from "../domain/RuleResultList";
 import { StatusBadge } from "../ui/Badges";
 import { ConfirmationDialog, DetailDrawer } from "../ui/Dialogs";
@@ -51,6 +52,8 @@ function previewOf(message: ChatMessage | undefined): string {
       return "⚠️ " + message.text;
     case "progress":
       return "Processing…";
+    case "document":
+      return `📄 ${message.fileName}`;
     case "divider":
       return message.text;
   }
@@ -98,6 +101,7 @@ export function WhatsAppSimulator() {
 
   const [filePreview, setFilePreview] = useState<{ preview: FilePreview | null; name: string } | null>(null);
   const [reviewRunId, setReviewRunId] = useState<string | null>(null);
+  const [exportId, setExportId] = useState<number | null>(null);
   const [rejecting, setRejecting] = useState<InvoiceSummary | null>(null);
   const [overriding, setOverriding] = useState<InvoiceSummary | null>(null);
   const [reminderText, setReminderText] = useState<string | null>(null);
@@ -204,6 +208,8 @@ export function WhatsAppSimulator() {
       onApproveReminder: (reminderId, payer) => void chat.approveReminder(reminderId, payer),
       onPreviewReminder: (text) => setReminderText(text),
       onRetry: (messageId) => void chat.retry(messageId),
+      onExportTally: (invoice) => void chat.exportToTally(invoice, "xml"),
+      onViewExport: (exportId) => setExportId(exportId),
     }),
     [chat],
   );
@@ -402,6 +408,10 @@ export function WhatsAppSimulator() {
       {/* Overlays */}
       <DetailDrawer open={Boolean(filePreview)} title={filePreview?.name ?? "Attachment"} subtitle="Attachment preview" onClose={() => setFilePreview(null)}>
         <InvoicePreview preview={filePreview?.preview ?? null} />
+      </DetailDrawer>
+
+      <DetailDrawer open={exportId !== null} title="TallyPrime export" subtitle="Stored file and the voucher it contains" onClose={() => setExportId(null)}>
+        {exportId !== null && <TallyExportDetails exportId={exportId} />}
       </DetailDrawer>
 
       <DetailDrawer open={Boolean(reviewRunId)} wide title="Invoice review" subtitle="Live data from GET /runs/{run_id}" onClose={() => setReviewRunId(null)}>

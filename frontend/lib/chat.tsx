@@ -13,11 +13,13 @@ import {
   api,
   ApiError,
   errorMessage,
+  tallyDownloadUrl,
   type ChatLanguage,
   type InvoiceCandidate,
   type PaymentMatchStatus,
   type RuleResult,
   type RunStatus,
+  type TallyFormat,
 } from "./api";
 import { useApprovalActions } from "./actions";
 import { useData } from "./data";
@@ -59,6 +61,22 @@ export type PaymentRowSummary = {
 
 export type RetryAction = { type: "text"; text: string } | { type: "file"; fileId: string };
 
+/** A file LedgerFlow sends into the conversation, e.g. a TallyPrime voucher. */
+export type DocumentAttachmentMessage = {
+  id: string;
+  at: string;
+  demo?: boolean;
+  from: "agent";
+  kind: "document";
+  fileName: string;
+  fileType: "application/xml" | "application/json";
+  fileSize: number;
+  downloadUrl: string;
+  invoiceNumber?: string;
+  exportId?: number;
+  createdAt: string;
+};
+
 export type ChatMessage =
   | (Base & { from: "vendor"; kind: "text"; text: string; delivery: Delivery })
   | (Base & { from: "vendor"; kind: "attachment"; fileKind: FileKind; name: string; size: number; fileId: string | null; delivery: Delivery; caption?: string })
@@ -69,6 +87,7 @@ export type ChatMessage =
   | (Base & { from: "agent"; kind: "payment"; title: string; rows: PaymentRowSummary[]; balance?: { invoiceNumber: string; total: string | null; paid: string; due: string | null; excess: string } })
   | (Base & { from: "agent"; kind: "reminder"; reminderId: number | null; payer: string; invoiceNumber: string | null; amountDue: string | null; message?: string })
   | (Base & { from: "agent"; kind: "error"; text: string; retry: RetryAction | null; unavailable: boolean })
+  | DocumentAttachmentMessage
   | (Base & { from: "system"; kind: "divider"; text: string; tone: "demo" | "live" });
 
 const STORAGE_KEY = "ledgerflow.simulator.v1";
@@ -136,6 +155,7 @@ type ChatContextValue = {
   approveInvoice: (invoice: InvoiceSummary, overrideReason?: string) => Promise<void>;
   rejectInvoice: (invoice: InvoiceSummary) => Promise<void>;
   approveReminder: (reminderId: number, payer: string) => Promise<void>;
+  exportToTally: (invoice: InvoiceSummary, format?: TallyFormat) => Promise<void>;
   retry: (messageId: string) => Promise<void>;
   loadDemo: () => void;
   reset: () => void;
@@ -157,6 +177,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<ChatLanguage>("english");
   const [focus, setFocus] = useState<InvoiceFocus>(null);
   const files = useRef(new Map<string, File>());
+  const inFlightExports = useRef(new Set<string>());
   const filePreviews = useRef(new Map<string, FilePreview>());
   const viewing = useRef(false);
   const hydrated = useRef(false);
@@ -333,15 +354,119 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [append, failure, focus, update],
   );
 
+  // ---------------------------------------------------------------- TallyPrime
+  const exportToTally = useCallback(
+    async (invoice: InvoiceSummary, format: TallyFormat = "xml") => {
+      if (!invoice.runId) return;
+      const key = `tally:${invoice.runId}`;
+      if (inFlightExports.current.has(key)) return;
+      inFlightExports.current.add(key);
+      setBusy(true);
+      setTyping(true);
+      try {
+        const record = await api.createTallyExport(invoice.runId, format);
+        const summary = record.summary;
+        const defaultsNote = summary.defaults_used.length
+          ? `\nDefault ledger names are used for ${summary.defaults_used.map((name) => name.replace(/_/g, " ")).join(", ")}; check they exist in TallyPrime.`
+          : "";
+        append(
+          {
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            language,
+            text:
+              say(
+                language,
+                "Your approved invoice has been converted into a TallyPrime purchase voucher.",
+                "Aapka approved invoice TallyPrime purchase voucher mein convert ho gaya hai.",
+                "आपका स्वीकृत इनवॉइस TallyPrime खरीद वाउचर में बदल दिया गया है।",
+              ) +
+              `\nInvoice: ${summary.invoice_number}\nSupplier: ${summary.supplier_name}\nAmount: ${formatINR(summary.total_amount)}\nFormat: TallyPrime ${format === "xml" ? "XML" : "JSON (7.0+)"}` +
+              "\nImport it in TallyPrime with Alt+O > Transactions." +
+              defaultsNote,
+          },
+          {
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "document",
+            fileName: record.file_name,
+            fileType: record.mime_type,
+            fileSize: record.size_bytes,
+            downloadUrl: tallyDownloadUrl(record.export_id),
+            invoiceNumber: record.invoice_number,
+            exportId: record.export_id,
+            createdAt: record.created_at,
+          },
+        );
+        void refresh(["audit"]);
+      } catch (error) {
+        const blockers = error instanceof ApiError ? error.blockers : [];
+        if (blockers.length) {
+          append({
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            language,
+            text:
+              say(
+                language,
+                `I can't export ${invoice.invoiceNumber} to TallyPrime yet:`,
+                `${invoice.invoiceNumber} abhi TallyPrime mein export nahi ho sakta:`,
+                `${invoice.invoiceNumber} अभी TallyPrime में निर्यात नहीं हो सकता:`,
+              ) +
+              "\n" +
+              blockers.map((blocker) => `• ${blocker}`).join("\n"),
+          });
+        } else {
+          append(failure(error, null));
+        }
+      } finally {
+        inFlightExports.current.delete(key);
+        setTyping(false);
+        setBusy(false);
+      }
+    },
+    [append, failure, language, refresh],
+  );
+
   const sendText = useCallback(
     async (raw: string) => {
       const text = raw.trim();
       if (!text || busy) return;
       const id = newId();
       append({ id, at: nowIso(), from: "vendor", kind: "text", text, delivery: "sent" });
+      // "Export to Tally" is handled here: it acts on the invoice in focus.
+      if (/\btally\b/i.test(text)) {
+        update(id, { delivery: "read" });
+        if (!focus) {
+          append({
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            language,
+            text: say(
+              language,
+              "Send and approve an invoice first, then ask me to export it to TallyPrime.",
+              "Pehle invoice bhejo aur approve karo, phir TallyPrime export ke liye bolo.",
+              "पहले इनवॉइस भेजें और स्वीकृत करें, फिर TallyPrime निर्यात के लिए कहें।",
+            ),
+          });
+          return;
+        }
+        await exportToTally(
+          { runId: focus.runId, invoiceNumber: focus.invoiceNumber, total: focus.total, supplier: "", tax: null, confidence: null, status: "posted", checks: { passed: 0, total: 0 } },
+          /\bjson\b/i.test(text) ? "json" : "xml",
+        );
+        return;
+      }
       await runText(text, id);
     },
-    [append, busy, runText],
+    [append, busy, exportToTally, focus, language, runText, update],
   );
 
   // ---------------------------------------------------------------- files
@@ -646,6 +771,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       approveInvoice,
       rejectInvoice,
       approveReminder,
+      exportToTally,
       retry,
       loadDemo,
       reset,
@@ -653,7 +779,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       getFilePreview,
       isActionPending: actions.isPending,
     }),
-    [messages, busy, typing, unread, language, focus, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
+    [messages, busy, typing, unread, language, focus, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
   );
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
