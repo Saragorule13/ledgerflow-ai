@@ -1,327 +1,178 @@
 # LedgerFlow
 
-**Workflow:** A small trader receives invoices and payment updates through WhatsApp-style messages; the agent extracts the details, checks them, and sends uncertain cases to a human approval queue.
+**A WhatsApp finance agent for Indian small businesses, built on 11 Superlinked Intelligence Engine (SIE) models.** Vendors send invoices, voice notes, and payment statements the way they already do: on WhatsApp. LedgerFlow reads them, checks GST and totals, matches payments, drafts reminders, and asks a human before anything touches the ledger.
 
-**Input:** Invoice photos, PDF invoices, voice notes, and UPI/bank CSV files.
+> Superlinked has permission to republish this project as an example.
 
-**Action:** The agent creates a structured invoice or payment candidate, matches parties and invoices, applies GST/ITC checks, waits for approval, and records approved or rejected decisions in the ledger.
+Licensed under the [MIT License](LICENSE).
 
-**Proof:** Each decision has structured JSON, confidence and rule reasons, an approval/rejection event, and an audit trace. The system is tested with repeatable fixtures and API checks.
+---
+
+## Why this agent
+
+Ramesh runs a stationery wholesale shop in Pune. Every day his suppliers send bills as WhatsApp photos and PDFs, and his customers pay by UPI with narrations like *"part payment bill 1042"*. In the evening, he or a part-time munim types each bill into Tally, checks the GSTIN, works out which payment belongs to which invoice, and decides who to chase. A typo in a total or a missed duplicate costs real money, and a forgotten follow-up keeps cash stuck for months.
+
+Ramesh is not unusual:
+
+- **10 crore+** MSMEs are registered in India ([Ministry of MSME, Oct 2026](https://cfo.economictimes.indiatimes.com/news/strategy-operations/msme-registrations-cross-10-crore-in-india-nearly-38-women-led-enterprises/136177358)), and **1.7 crore** businesses are registered for GST ([PIB, Sep 2026](https://static.pib.gov.in/WriteReadData/specificdocs/documents/2026/oct/doc_10142_20261009_21430401.pdf)).
+- An estimated **₹8.1 lakh crore** owed to MSMEs is stuck in delayed payments ([Economic Survey 2025-26](https://economictimes.indiatimes.com/small-biz/sme-sector/rs-8-1-lakh-crore-stuck-in-delayed-msme-payments-eco-survey-2026/articleshow/127765852.cms)).
+- Finance teams at smaller firms spend **30–40% of their time** on reconciliation and matching transactions ([Bain, via Moneycontrol](https://www.moneycontrol.com/news/business/india-s-msmes-face-rs-60-lakh-crore-credit-gap-smaller-firms-worst-hit-bain-14027909.html)).
+- India is WhatsApp's largest market, with **500 million+** users ([Ozonetel, 2026](https://ozonetel.com/whatsapp-business-api/)), so invoices already arrive there.
+
+The need is not another accounting app. It is an agent that works inside WhatsApp, handles the routine cases, and **knows when to stop and ask**.
+
+## The agent in four questions
+
+| | |
+|---|---|
+| **Workflow** — whose job is this, and how is it done today? | The owner or a part-time accountant of a small trading business. Today they retype bills from WhatsApp into Tally or Excel, check GSTINs by hand, match UPI credits to invoices by eye, and send payment reminders from memory. |
+| **Input** — what comes in, and in what form? | Invoice **photos** and **PDFs**, **voice notes** in English, Hindi, or Hinglish, **UPI/bank CSV** statements, and free-text **WhatsApp messages** such as *"Iska payment pending hai kya?"* |
+| **Action** — what does the agent produce or change? | A typed invoice record with line items, ten validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger**. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. It replies to the vendor on WhatsApp. |
+| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, and reminder decision is written to an **audit trail**. AI-written replies are rejected if they contain a number that is not in the verified facts. 109 automated tests cover the rules and the SIE adapters. |
+
+## How SIE is used
+
+LedgerFlow uses one SIE API key for every model, from document understanding to safety. Each model has one job, and the agent never trusts a model's output on its own: rules, cross-checks, and a human approval sit between every model and the ledger.
+
+| SIE capability | Model | What it does in LedgerFlow | How the output is checked |
+|---|---|---|---|
+| **Doc field extraction** + **Structured output** | `Qwen/Qwen3.8-27B-FP8` | Reads the invoice image into strict-schema JSON: supplier, GSTIN, number, date, totals, line items | Pydantic schema, arithmetic check, OCR evidence check |
+| **Doc to Markdown / OCR** | `docling`, `docling:ocr` | Reads every page of a PDF or photo; feeds multi-page text to extraction | Its text is the independent evidence for the `ocr_evidence` rule |
+| **Search** | `BAAI/bge-m3` | Finds HSN/SAC codes by meaning; suggests vendors and payers despite spelling differences | Suggestions only become *needs clarification*, never an automatic match |
+| **Rerank** | `Qwen/Qwen3-Reranker-0.6B` | Orders HSN candidates for each line item | Extracted HSN must agree with the top match, or the invoice is held |
+| **Named entities** | `fastino/gliner2-large-v1` | Pulls invoice references out of UPI narrations (*"against bill 7781"*) | Exact invoice numbers match; partial ones ask for confirmation |
+| **Classify** | `knowledgator/gliclass-instruct-large-v1.0` | Flags line items that may be blocked input tax credit under section 17(5) | Flags hold the invoice for review; they never decide on credit |
+| **Speech to text** | `openai/whisper-large-v3-turbo` | Transcribes voice notes, including Hindi and Hinglish | Transcript is screened by the guardrail before any model sees it |
+| **Chat** | `Qwen/Qwen3.8-27B-FP8` | Phrases WhatsApp replies in English, Hindi, or Hinglish | Rejected if it contains a number not in the facts; a fixed reply is sent instead |
+| **Guardrails** | `Qwen/Qwen3Guard-Gen-4B` | Checks generated replies and inbound voice transcripts | Unsafe text is blocked |
+| **Redact (PII)** | `superlinked/pii-redact` | Removes names, phone and account numbers from override reasons before they enter the audit trail | Local regex runs as well, so an outage never stores raw PII |
+| **Translation** | `google/madlad400-3b-mt` | Writes payment reminders in Gujarati, Tamil, Bengali, and other Indian languages | Rejected if any amount changes; English is sent instead |
+
+**Built to survive the real world.** All SIE calls go through [`sie_client.py`](src/infer/adapters/sie_client.py): one shared client, explicit timeouts, and SDK errors converted into errors the API handles. Extraction is the only required model. Every other capability is optional: if SIE is slow or unavailable, that step is skipped and the rule falls back to local logic, so a cold model can never block an invoice. Any model can be swapped with `SIE_MODEL_<CAPABILITY>`.
 
 ## Architecture
-<img width="773" height="417" alt="image" src="https://github.com/user-attachments/assets/e3b5c931-0e0d-4095-bf8b-9800a9554647" />
 
+<img width="773" height="417" alt="LedgerFlow architecture" src="https://github.com/user-attachments/assets/e3b5c931-0e0d-4095-bf8b-9800a9554647" />
 
-## Current status
+```text
+WhatsApp / simulator / dashboard upload
+  → FastAPI adapters (upload checks, PDF render, ffmpeg for audio)
+  → SIE: OCR (Docling) + extraction (Qwen3.8 27B, strict JSON) | speech (Whisper)
+  → Pydantic validation
+  → rules: totals · OCR evidence · confidence · HSN (bge-m3 search + Qwen rerank)
+           · GSTIN · GSTR-2B · blocked ITC (GLiClass) · duplicates · vendor match
+  → LangGraph approval workflow (PostgreSQL checkpoints; pauses for a human)
+  → PostgreSQL: approval runs, ledger, payments, reminders, audit events
+  → dashboard + WhatsApp reply (Qwen phrasing → number check → Qwen3Guard)
 
-The local foundation is working:
+Payment CSV → parse → match (regex + GLiNER2 references + bge-m3 payer similarity)
+  → partial / overpaid / unmatched → reminder draft (template or MADLAD) → approval
+```
 
-- PostgreSQL with pgvector
-- FastAPI health endpoint
-- Seed data for sample parties
-- Durable pending approval storage
-- Approve and reject API actions
-- Pending approval queue endpoint
-- Audit events for posted and rejected invoices
-- Photo and PDF upload validation with a 10 MB limit
-- Typed invoice schemas with Pydantic
-- SIE Doc Field Extraction for image and rendered PDF invoices
-- HSN catalog matching and SIE reranking
-- Party matching with ambiguity handling
-- GSTIN, mock GSTR-2B, blocked-category and duplicate-invoice checks
-- UPI/bank CSV parsing and payment-to-invoice matching
-- Partial-payment reminder drafts with approval endpoints
-- Unified invoice and reminder queue at `/approvals/pending`
-- WhatsApp webhook verification, signature validation and message deduplication
-- WhatsApp media URL/bytes download helper and invoice/voice routing
-- WhatsApp approval message payloads and Approve/Reject reply parsing
-- Voice-note normalization with ffmpeg support
-- English, Hinglish and Hindi reply drafts
-- Outgoing-message guardrails and PII redaction helpers
-- Persistent LangGraph approval workflow with PostgreSQL checkpoints
-- Extracted invoice candidates enter the persistent graph before approval
-- Payment reminders use the same persistent graph and thread-based approval
-- 60 repeatable automated tests
+### Tech stack
+
+| Layer | Technology |
+|---|---|
+| AI models | Superlinked Intelligence Engine, `sie-sdk` (11 models above) |
+| API | Python 3.14, FastAPI, Pydantic v2 |
+| Workflow | LangGraph with a PostgreSQL checkpointer for durable approval pauses |
+| Data | PostgreSQL with pgvector; SQL migrations in `db/migrations` |
+| Documents and audio | PyMuPDF (PDF rendering), ffmpeg (voice notes) |
+| Messaging | Meta WhatsApp Cloud API and Twilio WhatsApp webhooks, with signature checks |
+| Frontend | Next.js 15, React 19, TypeScript; no UI libraries |
+| Testing | pytest (109 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
+
+## Demo
+
+The demo runs inside the **LedgerFlow WhatsApp Simulator** in the dashboard, which uses the real backend:
+
+1. Upload an invoice PDF. Watch the stages: reading, extracting, running checks.
+2. See the extracted invoice card, the checks that passed, and an approval request.
+3. Approve from the chat. The invoice is posted to the ledger and the audit trail.
+4. Send a part-payment CSV, or use **Simulate UPI payment**. LedgerFlow shows the remaining balance.
+5. Ask *"Iska payment pending hai kya?"*. The answer comes in Hinglish, built from database rows.
+6. Approve the reminder. Open the Audit Trail to see every decision with its reason.
+
+Held invoices show exactly which rule failed. They can be rejected, or overridden with a reason that is redacted and recorded.
 
 ## Run locally
 
-Start PostgreSQL, then apply the migrations:
+**1. Database.** Start PostgreSQL with pgvector, then apply every migration in order:
 
 ```powershell
-Get-Content db/migrations/001_initial.sql |
-  docker exec -i infer-postgres psql -U infer -d infer
-
-Get-Content db/migrations/002_approval_runs.sql |
-  docker exec -i infer-postgres psql -U infer -d infer
-
-Get-Content db/migrations/003_payments_and_reminders.sql |
-  docker exec -i infer-postgres psql -U infer -d infer
+Get-ChildItem db/migrations/*.sql | Sort-Object Name | ForEach-Object {
+  Get-Content $_.FullName | docker exec -i infer-postgres psql -U infer -d infer
+}
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m infer.seed
 ```
 
-If `psql` is not installed locally, apply the third migration through the project environment:
+**2. Configuration.** Copy `.env.example` to `.env` and set `SIE_API_KEY`. Never commit `.env`.
 
-```powershell
-$env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe scripts\apply_migration.py
-```
-
-Create `.env` from `.env.example` and add your SIE key:
-
-```env
-DATABASE_URL=postgresql://infer:infer_dev@localhost:5432/infer
-SIE_API_KEY=your_sie_key_here
-WHATSAPP_VERIFY_TOKEN=dev-verify-token
-# WHATSAPP_APP_SECRET=your_meta_app_secret
-```
-
-Never commit `.env` or paste the API key into source files.
-
-### SIE models
-
-All SIE calls go through `src/infer/adapters/sie_client.py`, which uses one shared client and explicit timeouts, and turns SDK errors into errors the API handles. Extraction is required. Every other capability is optional: if SIE is slow or unavailable it is skipped and the rule falls back to its local logic.
-
-| Capability | Model | Used for |
-|---|---|---|
-| Doc field extraction | `Qwen/Qwen3.8-27B-FP8` | Invoice header and line items from the page image |
-| Doc to Markdown / OCR | `docling`, `docling:ocr` | Text of every PDF page; `ocr_evidence` rule checks the invoice number, total, and GSTIN appear in it |
-| Search | `BAAI/bge-m3` | HSN candidates from the starter catalogue; vendor and payer suggestions |
-| Rerank | `Qwen/Qwen3-Reranker-0.6B` | Ordering HSN candidates |
-| Named entities | `fastino/gliner2-large-v1` | Invoice references in bank/UPI narrations |
-| Classify | `knowledgator/gliclass-instruct-large-v1.0` | Possible blocked ITC (section 17(5)) line items, held for review |
-| Guardrails | `Qwen/Qwen3Guard-Gen-4B` | Generated replies and voice transcripts |
-| Redact (PII) | `superlinked/pii-redact` | Override reasons before they enter the audit trail |
-| Translation | `google/madlad400-3b-mt` | Reminders for parties in other Indian languages; rejected if a number changes |
-| Speech to text | `openai/whisper-large-v3-turbo` | Voice notes, including Hindi and Hinglish |
-| Chat | `Qwen/Qwen3.8-27B-FP8` | Reply phrasing; rejected if it adds a number not in the facts |
-
-Semantic or entity matches never auto-match a vendor or payment; they produce `needs_clarification`. Override any model with `SIE_MODEL_<CAPABILITY>`, or turn optional features off with `SIE_ENRICHMENTS=false`. SIE scales idle models to zero, so warm them before a demo:
+**3. Warm the SIE models.** SIE scales idle models to zero, so start them before a demo:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\warm_sie_models.py
 ```
 
-Start the API:
+**4. Backend.**
 
 ```powershell
 $env:PYTHONPATH = "src"
 .\.venv\Scripts\python.exe -m uvicorn infer.api:app --reload --reload-dir src
 ```
 
-Check health:
+**5. Frontend.** Open http://localhost:3000.
 
 ```powershell
-Invoke-RestMethod http://127.0.0.1:8000/health
+cd frontend; npm install; npm run dev
 ```
 
-## Current demo flow
-
-### Submit a PNG/JPG invoice through SIE
-
-Image invoices use SIE Doc Field Extraction and enter the approval queue:
+**6. Demo files.** Create a fresh invoice (₹11,800) and a matching ₹5,000 part payment. Each run uses a new invoice number, so the duplicate check doesn't hold rehearsals:
 
 ```powershell
-$submitted = curl.exe -s -X POST `
-  -F "file=@output\pdf\fake_invoice_demo.png;type=image/png" `
-  http://127.0.0.1:8000/inputs/invoice/submit
-
-$submitted
+.\.venv\Scripts\python.exe scripts\create_demo_scenario.py
 ```
-
-The response contains a typed candidate and a `run_id`. The candidate has `source: "sie"`.
-
-PDF uploads are rendered to an image and extracted through SIE. The first page is used for this prototype.
-
-Create a fake invoice candidate:
-
-```powershell
-$run = Invoke-RestMethod -Method Post `
-  -Uri http://127.0.0.1:8000/runs/fake-invoice
-```
-
-List pending approvals:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/runs/pending |
-  ConvertTo-Json -Depth 10
-```
-
-Approve it:
-
-```powershell
-Invoke-RestMethod -Method Post `
-  -Uri "http://127.0.0.1:8000/runs/$($run.run_id)/approve" |
-  ConvertTo-Json -Depth 10
-```
-
-Or reject it:
-
-```powershell
-Invoke-RestMethod -Method Post `
-  -Uri "http://127.0.0.1:8000/runs/$($run.run_id)/reject" |
-  ConvertTo-Json -Depth 10
-```
-
-### Submit a UPI/bank CSV
-
-The payment path parses transactions, matches them to open invoices and creates an approval-required reminder for partial payments:
-
-```powershell
-$payments = curl.exe -s -X POST `
-  -F "file=@tests\fixtures\demo_payments.csv;type=text/csv" `
-  http://127.0.0.1:8000/inputs/payments/submit |
-  ConvertFrom-Json
-
-$payments | ConvertTo-Json -Depth 10
-```
-
-The demo CSV produces a partial match for `DEMO-001` with an `INR 680.00` balance. Approve the generated reminder:
-
-```powershell
-$reminderId = $payments.payments[0].reminder_id
-
-Invoke-RestMethod -Method Post `
-  -Uri "http://127.0.0.1:8000/reminders/$reminderId/approve" |
-  ConvertTo-Json -Depth 10
-```
-
-View all pending invoice and reminder approvals in one queue:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/approvals/pending |
-  ConvertTo-Json -Depth 10
-```
-
-No WhatsApp message is sent automatically. Approval only changes the reminder state; WhatsApp delivery is the next integration phase.
-
-### Test the WhatsApp webhook locally
-
-Verify the callback challenge:
-
-```powershell
-Invoke-WebRequest `
-  "http://127.0.0.1:8000/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=dev-verify-token&hub.challenge=demo-challenge" |
-  Select-Object -ExpandProperty Content
-```
-
-Post a Meta-style image event:
-
-```powershell
-$payload = @{
-  entry = @(@{
-    changes = @(@{
-      value = @{
-        messages = @(@{
-          from = "919999999999"
-          id = "wamid.demo-001"
-          type = "image"
-          image = @{ id = "media-001" }
-        })
-      }
-    })
-  })
-} | ConvertTo-Json -Depth 10
-
-Invoke-RestMethod `
-  -Method Post `
-  -Uri "http://127.0.0.1:8000/webhook/whatsapp" `
-  -ContentType "application/json" `
-  -Body $payload |
-  ConvertTo-Json -Depth 10
-```
-
-The first event is accepted and repeated submissions with the same message ID are marked as duplicates. The normalized message is placed in the local dev inbox and routed to the invoice pipeline for image/document messages or the voice pipeline for audio messages:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:8000/dev/whatsapp/inbox |
-  ConvertTo-Json -Depth 10
-```
-
-When `WHATSAPP_ACCESS_TOKEN` is configured, `download_meta_media` retrieves the media URL and bytes using the Meta Graph API. Set `WHATSAPP_AUTO_PROCESS=true` to process inbound image/document messages in the background. Set `WHATSAPP_SEND_ENABLED=true` together with `WHATSAPP_PHONE_NUMBER_ID` to send an interactive approval card back to the sender after extraction. Sending is disabled by default for local safety.
-
-Required production settings:
-
-```text
-WHATSAPP_VERIFY_TOKEN=your_webhook_verify_token
-WHATSAPP_APP_SECRET=your_meta_app_secret
-WHATSAPP_ACCESS_TOKEN=your_meta_access_token
-WHATSAPP_PHONE_NUMBER_ID=your_test_phone_number_id
-WHATSAPP_AUTO_PROCESS=true
-WHATSAPP_SEND_ENABLED=true
-```
-
-The webhook returns quickly and schedules media download, invoice extraction, and the optional approval-card send as a background task. Processing status is visible in `/dev/whatsapp/inbox` during local development.
-
-For a local end-to-end mock, process a queued image using a local media path:
-
-```powershell
-$messageId = "wamid.demo-001"
-
-$process = @{
-  message_id = $messageId
-  storage_path = (Resolve-Path "output\pdf\fake_invoice_demo.png").Path
-  filename = "fake_invoice_demo.png"
-  mime_type = "image/png"
-} | ConvertTo-Json
-
-Invoke-RestMethod `
-  -Method Post `
-  -Uri "http://127.0.0.1:8000/dev/whatsapp/process" `
-  -ContentType "application/json" `
-  -Body $process |
-  ConvertTo-Json -Depth 10
-```
-
-This uses the same invoice submission and approval pipeline as a direct upload. Voice messages are currently held until the speech-to-text phase is implemented.
-
-Approval replies can be simulated locally with the same button ID format used by WhatsApp:
-
-```powershell
-$reply = @{
-  entry = @(@{
-    changes = @(@{
-      value = @{
-        messages = @(@{
-          interactive = @{
-            button_reply = @{ id = "approve:reminder-1" }
-          }
-        })
-      }
-    })
-  })
-} | ConvertTo-Json -Depth 10
-
-Invoke-RestMethod `
-  -Method Post `
-  -Uri "http://127.0.0.1:8000/dev/whatsapp/approval-reply" `
-  -ContentType "application/json" `
-  -Body $reply |
-  ConvertTo-Json -Depth 10
-```
-
-The live sender helper is ready for a configured Meta access token and phone-number ID; local development does not send external messages. Voice notes are normalized to WAV and transcribed through SIE's `nvidia/parakeet-tdt-0.6b-v3` extractor.
 
 ## Verification
 
-Run the complete local test suite:
-
 ```powershell
-$env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m pytest -q
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 109 tests
+cd frontend; npm run lint; npm run build                            # types and production build
 ```
 
-The suite covers upload validation, PDF rendering, extraction schemas, invoice rules, GST/ITC checks, HSN matching, party matching, payment parsing, payment matching, reminders and the unified approval queue.
+The tests replace SIE with fake clients, so they run offline. They cover upload checks, extraction parsing, every validation rule, OCR evidence, HSN search and rerank, vendor and payment matching, reminders and translation checks, guardrail parsing, PII redaction, and the approval routes.
 
-Invoice approval runs use a PostgreSQL-backed LangGraph checkpointer. The graph pauses at the approval interrupt and resumes with the same `run_id` when `/approve` or `/reject` is called, so the state survives an API restart.
+## Key API routes
+
+| Route | Purpose |
+|---|---|
+| `POST /inputs/invoice/submit` | Upload an invoice image or PDF; returns the extracted candidate, rule results, and approval status |
+| `POST /inputs/payments/submit` | Upload a payment CSV; returns matches and reminder drafts |
+| `POST /runs/{id}/approve` · `/reject` · `/override` | Decide on an invoice; override needs a reason |
+| `POST /reminders/{id}/approve` · `/reject` | Decide on a payment reminder |
+| `GET /runs`, `/runs/{id}`, `/invoices`, `/payments`, `/audit-events` | Data for the dashboard |
+| `POST /dev/chat/simulate`, `/dev/chat/simulate/upload` | WhatsApp Simulator |
+| `POST /webhook/whatsapp`, `/webhook/twilio/whatsapp` | Live WhatsApp providers |
 
 ## Project structure
 
 ```text
-src/infer/              Application code
-db/migrations/          Database schema migrations
-evals/fixtures/         Evaluation inputs and expected outputs
-tests/                  Automated tests
+src/infer/adapters/   SIE models, file upload, PDF, voice, WhatsApp and Twilio
+src/infer/rules/      Validation, matching, reminder, and reply rules
+src/infer/graph/      LangGraph approval workflow
+src/infer/api.py      FastAPI routes
+db/migrations/        PostgreSQL schema
+frontend/             Next.js dashboard and WhatsApp Simulator
+scripts/              Demo data, SIE warm-up, utilities
+tests/                pytest suite
 ```
 
-## Next step
+## Limitations
 
-Connect the unified approval queue to WhatsApp or a small approval page. The core invoice and payment pipeline is complete locally; the next work is messaging, voice-note input and production hardening.
+- The HSN catalogue is a starter list of common headings, not the full CBIC master, and the mock GSTR-2B check uses a fixed list of GSTINs.
+- Marathi reminder translations currently fail the number check, so they are sent in English.
+- The dashboard has no sign-in yet; it is meant for local use.
+
+## License
+
+[MIT](LICENSE). Superlinked has permission to republish this project as an example.
