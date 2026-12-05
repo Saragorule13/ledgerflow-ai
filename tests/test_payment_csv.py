@@ -8,7 +8,6 @@ from infer.adapters.payment_csv import (
     parse_payment_csv,
 )
 
-
 FIXTURE = Path(__file__).parent / "fixtures" / "demo_payments.csv"
 
 

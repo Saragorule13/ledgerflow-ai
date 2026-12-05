@@ -3,6 +3,7 @@ from typing import Any, TypedDict
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+from psycopg.errors import UniqueViolation
 from psycopg.types.json import Json
 
 from infer.database import get_connection
@@ -44,24 +45,34 @@ def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
 
     with get_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO invoices
-                    (external_ref, invoice_number, total_amount, status, raw_json)
-                VALUES (%s, %s, %s, %s, %s)
-                ON CONFLICT (external_ref) DO NOTHING
-                RETURNING id
-                """,
-                (
-                    state["run_id"],
-                    candidate["invoice_number"],
-                    candidate["total_amount"],
-                    "posted",
-                    Json(candidate),
-                ),
-            )
+            try:
+                cursor.execute(
+                    """
+                    INSERT INTO invoices
+                        (external_ref, invoice_number, total_amount, status, raw_json)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (external_ref) DO NOTHING
+                    RETURNING id
+                    """,
+                    (
+                        state["run_id"],
+                        candidate["invoice_number"],
+                        candidate["total_amount"],
+                        "posted",
+                        Json(candidate),
+                    ),
+                )
+            except UniqueViolation as error:
+                raise RuntimeError(
+                    f"Invoice {candidate['invoice_number']} from "
+                    f"{candidate.get('supplier_name', 'unknown supplier')} already exists."
+                ) from error
 
             invoice_row = cursor.fetchone()
+            if invoice_row is None:
+                raise RuntimeError(
+                    f"Invoice run {state['run_id']} has already been posted."
+                )
 
             cursor.execute(
                 """
@@ -79,6 +90,17 @@ def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
                         }
                     ),
                 ),
+            )
+
+            # Keep the approval and ledger state in the same transaction.
+            # If either insert or this update fails, the whole transaction rolls back.
+            cursor.execute(
+                """
+                UPDATE approval_runs
+                SET status = 'posted', approved_at = now()
+                WHERE run_id = %s AND status = 'needs_approval'
+                """,
+                (state["run_id"],),
             )
 
         connection.commit()

@@ -59,7 +59,7 @@ def test_full_payment_matches_by_payer_name():
     )[0]
 
     assert result.status == "matched"
-    assert result.amount_due == Decimal("0")
+    assert result.amount_due == Decimal(0)
 
 
 def test_unknown_payment_is_unmatched():
@@ -96,3 +96,29 @@ def test_ambiguous_payer_requires_clarification():
     )[0]
 
     assert result.status == "needs_clarification"
+
+
+def test_overpayment_is_explicitly_flagged():
+    result = match_payments(
+        [payment(payer_name="Sharma Traders & Co.", amount="1300.00", narration="Invoice settlement DEMO-001", utr="UPI-DEMO-005")],
+        [open_invoice()],
+    )[0]
+
+    assert result.status == "overpaid"
+    assert result.amount_due == Decimal(0)
+    assert "exceeds" in result.reason
+
+
+def test_multiple_payments_use_cumulative_balance():
+    results = match_payments(
+        [
+            payment(payer_name="Sharma Traders & Co.", amount="500.00", narration="Payment for invoice DEMO-001", utr="UPI-DEMO-006"),
+            payment(payer_name="Sharma Traders & Co.", amount="680.00", narration="Payment for invoice DEMO-001", utr="UPI-DEMO-007"),
+        ],
+        [open_invoice()],
+    )
+
+    assert results[0].status == "partial"
+    assert results[0].amount_due == Decimal("680.00")
+    assert results[1].status == "matched"
+    assert results[1].amount_due == Decimal(0)

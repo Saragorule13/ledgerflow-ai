@@ -79,7 +79,13 @@ def validate_mock_gstr_2b(
 
 def validate_blocked_categories(
     invoice: InvoiceCandidate,
+    classifier=None,
 ) -> GSTRuleResult:
+    """Hold invoices whose line items may be blocked ITC.
+
+    Keywords are checked first. ``classifier(description)`` may return
+    ``(label, score)`` for a likely section 17(5) category, or None.
+    """
     for item in invoice.line_items:
         description = item.description.lower()
 
@@ -93,6 +99,26 @@ def validate_blocked_categories(
                         f"demo blocked category '{keyword}'."
                     ),
                 )
+
+    if classifier is not None:
+        for item in invoice.line_items:
+            flagged = classifier(item.description)
+            if flagged is not None:
+                label, score = flagged
+                return GSTRuleResult(
+                    rule_name="blocked_category",
+                    status="hold",
+                    reason=(
+                        f"Line item '{item.description}' looks like '{label}' "
+                        f"({score:.0%} by SIE classification), which may be blocked ITC "
+                        "under section 17(5). Review before claiming credit."
+                    ),
+                )
+        return GSTRuleResult(
+            rule_name="blocked_category",
+            status="pass",
+            reason="No blocked-ITC keywords or SIE-classified blocked categories were detected.",
+        )
 
     return GSTRuleResult(
         rule_name="blocked_category",

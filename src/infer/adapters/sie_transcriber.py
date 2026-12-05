@@ -1,11 +1,16 @@
-import os
 from pathlib import Path
 from typing import Any
 
-from sie_sdk import SIEClient
+from infer.adapters.sie_client import (
+    CORE_PROVISION_TIMEOUT_S,
+    SIEUnavailableError,
+    call_sie,
+    model,
+)
 
-
-SIE_SPEECH_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
+# Whisper large-v3-turbo handles Hindi and Hinglish; Parakeet v3 covers
+# European languages only. Override with SIE_MODEL_SPEECH if needed.
+SIE_SPEECH_MODEL = model("speech")
 
 
 class TranscriptionError(RuntimeError):
@@ -23,25 +28,22 @@ def transcribe_voice_note(
     if not audio_bytes:
         raise TranscriptionError("Audio file is empty.")
 
-    if client is None:
-        api_key = os.environ.get("SIE_API_KEY")
-        if not api_key:
-            raise TranscriptionError("SIE_API_KEY is not configured.")
-        client = SIEClient(
-            api_key=api_key,
-            base_url="https://api.superlinked.com",
-        )
-
     try:
-        result = client.extract(
-            SIE_SPEECH_MODEL,
-            {"audio": {"data": audio_bytes, "format": "wav"}},
+        result = call_sie(
+            "speech to text",
+            lambda sie: sie.extract(
+                SIE_SPEECH_MODEL,
+                {"audio": {"data": audio_bytes, "format": "wav"}},
+                provision_timeout_s=CORE_PROVISION_TIMEOUT_S,
+            ),
+            client=client,
         )
-        transcript = result.get("data", {}).get("text", "").strip()
-    except Exception as error:
-        raise TranscriptionError("SIE speech transcription failed.") from error
+        transcript = (result.get("data") or {}).get("text", "").strip()
+    except (SIEUnavailableError, AttributeError, TypeError) as error:
+        raise TranscriptionError(f"SIE speech transcription failed: {error}") from error
 
-    if not transcript:
+    # Whisper returns "." or similar for silence; treat punctuation-only as empty.
+    if not any(character.isalnum() for character in transcript):
         raise TranscriptionError("SIE returned an empty transcript.")
 
     return transcript

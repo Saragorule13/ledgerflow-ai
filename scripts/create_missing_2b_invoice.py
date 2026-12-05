@@ -7,7 +7,6 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-
 PDF_OUTPUT = Path("output/pdf/missing_2b_invoice.pdf")
 PNG_OUTPUT = Path("output/pdf/missing_2b_invoice.png")
 

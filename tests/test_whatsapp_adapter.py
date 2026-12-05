@@ -46,6 +46,10 @@ def test_verifies_meta_signature():
     assert not verify_meta_signature(body, "sha256=invalid", secret)
 
 
+def test_missing_meta_secret_fails_closed():
+    assert not verify_meta_signature(b"{}", None, None)
+
+
 def test_missing_message_is_rejected():
     try:
         parse_meta_message({"entry": []})
@@ -53,3 +57,28 @@ def test_missing_message_is_rejected():
         assert "does not contain" in str(error)
     else:
         raise AssertionError("Expected malformed WhatsApp payload to fail")
+
+
+def test_status_payload_is_distinguishable_from_message_payload():
+    payload = {
+        "entry": [
+            {
+                "changes": [
+                    {
+                        "value": {
+                            "statuses": [
+                                {
+                                    "id": "wamid.demo-002",
+                                    "status": "delivered",
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+
+    value = payload["entry"][0]["changes"][0]["value"]
+    assert value.get("statuses")
+    assert not value.get("messages")

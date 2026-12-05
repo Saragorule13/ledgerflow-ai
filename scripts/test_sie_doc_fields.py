@@ -6,7 +6,6 @@ from pathlib import Path
 from dotenv import load_dotenv
 from sie_sdk import SIEClient
 
-
 load_dotenv()
 
 api_key = os.environ["SIE_API_KEY"]
@@ -92,6 +91,6 @@ choices = result["choices"]
 content = choices[0]["message"]["content"] if choices else None
 
 if not isinstance(content, str):
-    raise ValueError("SIE returned no JSON content.")
+    raise TypeError("SIE returned no JSON content.")
 
 print(json.dumps(json.loads(content), indent=2))

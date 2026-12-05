@@ -6,7 +6,6 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-
 OUTPUT = Path("output/pdf/fake_invoice_demo.pdf")
 
 

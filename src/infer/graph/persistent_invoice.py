@@ -3,6 +3,8 @@ from typing import Any, TypedDict
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
+
+from infer.database import get_approval_run
 from infer.graph.fake_invoice import post_to_ledger
 
 
@@ -21,11 +23,15 @@ def build_candidate(state: InvoiceWorkflowState) -> dict[str, Any]:
     if state.get("input_type") == "payment":
         return {"status": "payment_received"}
 
-    if "candidate" not in state:
-        raise ValueError("Invoice workflow requires an extracted candidate.")
+    candidate = state.get("candidate")
+    if candidate is None:
+        legacy_run = get_approval_run(state["run_id"])
+        if legacy_run is None:
+            raise ValueError("Invoice workflow requires an extracted candidate.")
+        candidate = legacy_run["candidate"]
 
     return {
-        "candidate": state["candidate"],
+        "candidate": candidate,
         "status": "needs_approval",
     }
 

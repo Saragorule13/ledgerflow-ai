@@ -14,9 +14,24 @@ def detect_reply_language(text: str) -> Literal["english", "hinglish", "hindi"]:
     if re.search(r"[\u0900-\u097F]", text):
         return "hindi"
 
-    hinglish_words = {"hai", " hain", "kripya", "bhej", "dena", "pay"}
-    lowered = f" {text.lower()}"
-    if any(word in lowered for word in hinglish_words):
+    hinglish_words = {
+        "hai",
+        "hain",
+        "kripya",
+        "bhej",
+        "dena",
+        "pay",
+        "hindi",
+        "mein",
+        "baaki",
+        "baki",
+        "chahiye",
+        "karna",
+    }
+    # Match whole words: a substring check would treat "payment" as the
+    # Hinglish word "pay" and reply to English users in Hinglish.
+    words = set(re.findall(r"[a-z]+", text.lower()))
+    if words & hinglish_words:
         return "hinglish"
     return "english"
 

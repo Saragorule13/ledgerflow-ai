@@ -1,0 +1,91 @@
+"use client";
+
+/**
+ * Approval mutations shared by the queue, the invoice page, and the chat.
+ * Each action is keyed so a second click while a request is in flight is
+ * ignored, and every success refreshes the shared data store.
+ */
+import { useCallback, useRef, useState } from "react";
+import { useToast } from "../components/ui/Toast";
+import { api } from "./api";
+import { useData } from "./data";
+
+export function useApprovalActions() {
+  const { refresh } = useData();
+  const toast = useToast();
+  const inFlight = useRef(new Set<string>());
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+
+  const guard = useCallback(
+    async <T,>(key: string, task: () => Promise<T>): Promise<T> => {
+      if (inFlight.current.has(key)) throw new Error("This action is already in progress.");
+      inFlight.current.add(key);
+      setPending(new Set(inFlight.current));
+      try {
+        return await task();
+      } finally {
+        inFlight.current.delete(key);
+        setPending(new Set(inFlight.current));
+      }
+    },
+    [],
+  );
+
+  const approveRun = useCallback(
+    (runId: string, label: string) =>
+      guard(`run:${runId}`, async () => {
+        const result = await api.approveRun(runId);
+        toast.success("Invoice approved", `${label} was posted to the ledger.`);
+        await refresh();
+        return result;
+      }),
+    [guard, refresh, toast],
+  );
+
+  const rejectRun = useCallback(
+    (runId: string, label: string) =>
+      guard(`run:${runId}`, async () => {
+        const result = await api.rejectRun(runId);
+        toast.success("Invoice rejected", `${label} will not be posted.`);
+        await refresh();
+        return result;
+      }),
+    [guard, refresh, toast],
+  );
+
+  /** Override records the reason, then the run needs a normal approval. */
+  const overrideRun = useCallback(
+    (runId: string, label: string, reason: string, thenApprove: boolean) =>
+      guard(`run:${runId}`, async () => {
+        await api.overrideRun(runId, reason);
+        if (!thenApprove) {
+          toast.success("Hold overridden", `${label} moved to Needs approval.`);
+          await refresh();
+          return null;
+        }
+        try {
+          const result = await api.approveRun(runId);
+          toast.success("Invoice approved", `${label} was posted after the override.`);
+          return result;
+        } finally {
+          await refresh();
+        }
+      }),
+    [guard, refresh, toast],
+  );
+
+  const decideReminder = useCallback(
+    (reminderId: number, decision: "approve" | "reject") =>
+      guard(`reminder:${reminderId}`, async () => {
+        const result = decision === "approve" ? await api.approveReminder(reminderId) : await api.rejectReminder(reminderId);
+        toast.success(decision === "approve" ? "Reminder approved" : "Reminder rejected", "Recorded in the audit trail.");
+        await refresh();
+        return result;
+      }),
+    [guard, refresh, toast],
+  );
+
+  const isPending = useCallback((key: string) => pending.has(key), [pending]);
+
+  return { approveRun, rejectRun, overrideRun, decideReminder, isPending };
+}

@@ -1,6 +1,7 @@
+from langgraph.types import Command
+
 from infer.graph.checkpointer import postgres_checkpointer
 from infer.graph.persistent_invoice import create_invoice_workflow
-from langgraph.types import Command
 
 
 def main():

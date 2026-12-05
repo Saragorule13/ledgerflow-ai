@@ -1,17 +1,14 @@
 import base64
 import json
-import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-from sie_sdk import SIEClient
-
+from infer.adapters.sie_client import CORE_PROVISION_TIMEOUT_S, call_sie, model
 from infer.schemas.invoice import InvoiceCandidate, LineItem
 
+SIE_MODEL = model("extraction")
 
-load_dotenv()
-
-SIE_MODEL = "Qwen/Qwen3.8-27B-FP8"
+# Keeps prompt + image + output inside the model's 8,192-token context.
+MAX_DOCUMENT_TEXT_CHARS = 8000
 
 EXTRACTION_SCHEMA = {
     "type": "object",
@@ -79,39 +76,49 @@ def _clean_number(value: str) -> str:
         .replace(",", "")
         .replace("%", "")
         .replace("₹", "")
+        .replace("INR", "")
+        .replace("Rs.", "")
         .strip()
     )
 
 
-def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
+def extract_invoice_with_sie(
+    normalized_input,
+    document_text: str | None = None,
+    page_count: int = 1,
+) -> InvoiceCandidate:
+    """Extract an invoice from an image.
+
+    ``document_text`` is OCR text for every page. For multi-page PDFs it is
+    added to the prompt so line items beyond the first page are not lost.
+    """
     if normalized_input.source_type != "photo":
         raise ValueError(
             "SIE image extraction currently supports photos only."
         )
 
-    api_key = os.environ.get("SIE_API_KEY")
-    if not api_key:
-        raise RuntimeError("SIE_API_KEY is not configured.")
-
     image_bytes = Path(normalized_input.storage_path).read_bytes()
     image_base64 = base64.b64encode(image_bytes).decode("ascii")
-
-    client = SIEClient(
-        api_key=api_key,
-        base_url="https://api.superlinked.com",
-    )
 
     instruction = (
         "Extract the invoice header and every line item. "
         "Return only the JSON object. "
         "Use strings for money and quantity values. "
-        "Use an empty string when an HSN code is not visible."
+        "Use an empty string when an HSN code is not visible. "
+        "Write invoice_date as YYYY-MM-DD."
     )
 
     prompt = (
         f"{instruction}\n\n"
-        f"JSON schema:\n{json.dumps(EXTRACTION_SCHEMA, indent=2)}"
+        f"JSON schema:\n{json.dumps(EXTRACTION_SCHEMA)}"
     )
+    multi_page = page_count > 1 and bool(document_text)
+    if multi_page:
+        prompt += (
+            f"\n\nThe image shows page 1 of {page_count}. Text recognised from all "
+            "pages follows; include line items from every page.\n"
+            f"{document_text[:MAX_DOCUMENT_TEXT_CHARS]}"
+        )
 
     messages = [
         {
@@ -131,29 +138,33 @@ def extract_invoice_with_sie(normalized_input) -> InvoiceCandidate:
         }
     ]
 
-    result = client.chat_completions(
-        SIE_MODEL,
-        messages,
-        max_completion_tokens=768,
-        extra_body={
-            "temperature": 0,
-            "presence_penalty": 0,
-        },
-        response_format={
-            "type": "json_schema",
-            "json_schema": {
-                "name": "invoice_with_line_items",
-                "strict": True,
-                "schema": EXTRACTION_SCHEMA,
+    result = call_sie(
+        "invoice extraction",
+        lambda sie: sie.chat_completions(
+            SIE_MODEL,
+            messages,
+            max_completion_tokens=2048 if multi_page else 1024,
+            extra_body={
+                "temperature": 0,
+                "presence_penalty": 0,
             },
-        },
+            response_format={
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "invoice_with_line_items",
+                    "strict": True,
+                    "schema": EXTRACTION_SCHEMA,
+                },
+            },
+            provision_timeout_s=CORE_PROVISION_TIMEOUT_S,
+        ),
     )
 
     choices = result.get("choices", [])
     content = choices[0]["message"].get("content") if choices else None
 
     if not isinstance(content, str):
-        raise ValueError("SIE returned no JSON content.")
+        raise TypeError("SIE returned no JSON content.")
 
     fields = json.loads(content)
 

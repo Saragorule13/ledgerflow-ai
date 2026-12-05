@@ -64,11 +64,51 @@ def _score(query: str, candidate: str) -> float:
     )
 
 
+SEMANTIC_SUGGESTION_THRESHOLD = 0.75
+
+
 def match_party(
     party_name: str,
     known_parties: list[str],
     match_threshold: float = 0.70,
     ambiguity_margin: float = 0.08,
+    similarity=None,
+) -> PartyMatchResult:
+    """Match a supplier name to a known party.
+
+    When spelling-based matching finds nothing, ``similarity(name, parties)``
+    (embedding scores) may suggest a party. A semantic suggestion only ever
+    produces ``needs_clarification``; it never auto-matches.
+    """
+    result = _match_by_spelling(party_name, known_parties, match_threshold, ambiguity_margin)
+    if result.status != "not_found" or similarity is None or not known_parties:
+        return result
+
+    scores = similarity(party_name, known_parties)
+    if not scores:
+        return result
+    ranked = sorted(
+        (PartyCandidate(name=name, score=score) for name, score in scores.items()),
+        key=lambda item: item.score,
+        reverse=True,
+    )
+    if ranked[0].score < SEMANTIC_SUGGESTION_THRESHOLD:
+        return result
+    return PartyMatchResult(
+        status="needs_clarification",
+        candidates=ranked[:3],
+        reason=(
+            f"'{party_name}' looks like '{ranked[0].name}' by meaning "
+            f"(similarity {ranked[0].score:.2f}). Confirm the vendor before posting."
+        ),
+    )
+
+
+def _match_by_spelling(
+    party_name: str,
+    known_parties: list[str],
+    match_threshold: float,
+    ambiguity_margin: float,
 ) -> PartyMatchResult:
     candidates = sorted(
         (

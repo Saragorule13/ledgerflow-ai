@@ -70,7 +70,31 @@ WHATSAPP_VERIFY_TOKEN=dev-verify-token
 # WHATSAPP_APP_SECRET=your_meta_app_secret
 ```
 
-Never commit `.env` or paste the API key into source files. The current SIE document model is `Qwen/Qwen3.8-27B-FP8`.
+Never commit `.env` or paste the API key into source files.
+
+### SIE models
+
+All SIE calls go through `src/infer/adapters/sie_client.py`, which uses one shared client and explicit timeouts, and turns SDK errors into errors the API handles. Extraction is required. Every other capability is optional: if SIE is slow or unavailable it is skipped and the rule falls back to its local logic.
+
+| Capability | Model | Used for |
+|---|---|---|
+| Doc field extraction | `Qwen/Qwen3.8-27B-FP8` | Invoice header and line items from the page image |
+| Doc to Markdown / OCR | `docling`, `docling:ocr` | Text of every PDF page; `ocr_evidence` rule checks the invoice number, total, and GSTIN appear in it |
+| Search | `BAAI/bge-m3` | HSN candidates from the starter catalogue; vendor and payer suggestions |
+| Rerank | `Qwen/Qwen3-Reranker-0.6B` | Ordering HSN candidates |
+| Named entities | `fastino/gliner2-large-v1` | Invoice references in bank/UPI narrations |
+| Classify | `knowledgator/gliclass-instruct-large-v1.0` | Possible blocked ITC (section 17(5)) line items, held for review |
+| Guardrails | `Qwen/Qwen3Guard-Gen-4B` | Generated replies and voice transcripts |
+| Redact (PII) | `superlinked/pii-redact` | Override reasons before they enter the audit trail |
+| Translation | `google/madlad400-3b-mt` | Reminders for parties in other Indian languages; rejected if a number changes |
+| Speech to text | `openai/whisper-large-v3-turbo` | Voice notes, including Hindi and Hinglish |
+| Chat | `Qwen/Qwen3.8-27B-FP8` | Reply phrasing; rejected if it adds a number not in the facts |
+
+Semantic or entity matches never auto-match a vendor or payment; they produce `needs_clarification`. Override any model with `SIE_MODEL_<CAPABILITY>`, or turn optional features off with `SIE_ENRICHMENTS=false`. SIE scales idle models to zero, so warm them before a demo:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\warm_sie_models.py
+```
 
 Start the API:
 
@@ -208,7 +232,20 @@ Invoke-RestMethod http://127.0.0.1:8000/dev/whatsapp/inbox |
   ConvertTo-Json -Depth 10
 ```
 
-When `WHATSAPP_ACCESS_TOKEN` is configured, `download_meta_media` retrieves the media URL and bytes using the Meta Graph API. Outbound WhatsApp replies and the actual background worker remain the next integration step.
+When `WHATSAPP_ACCESS_TOKEN` is configured, `download_meta_media` retrieves the media URL and bytes using the Meta Graph API. Set `WHATSAPP_AUTO_PROCESS=true` to process inbound image/document messages in the background. Set `WHATSAPP_SEND_ENABLED=true` together with `WHATSAPP_PHONE_NUMBER_ID` to send an interactive approval card back to the sender after extraction. Sending is disabled by default for local safety.
+
+Required production settings:
+
+```text
+WHATSAPP_VERIFY_TOKEN=your_webhook_verify_token
+WHATSAPP_APP_SECRET=your_meta_app_secret
+WHATSAPP_ACCESS_TOKEN=your_meta_access_token
+WHATSAPP_PHONE_NUMBER_ID=your_test_phone_number_id
+WHATSAPP_AUTO_PROCESS=true
+WHATSAPP_SEND_ENABLED=true
+```
+
+The webhook returns quickly and schedules media download, invoice extraction, and the optional approval-card send as a background task. Processing status is visible in `/dev/whatsapp/inbox` during local development.
 
 For a local end-to-end mock, process a queued image using a local media path:
 

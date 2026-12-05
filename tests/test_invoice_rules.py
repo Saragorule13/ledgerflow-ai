@@ -20,9 +20,9 @@ def make_invoice(
         line_items=[
             LineItem(
                 description="Office stationery bundle",
-                quantity=Decimal("2"),
-                unit_price=Decimal("500"),
-                tax_rate=Decimal("18"),
+                quantity=Decimal(2),
+                unit_price=Decimal(500),
+                tax_rate=Decimal(18),
                 hsn_code="4820",
                 confidence=Decimal("0.95"),
             )

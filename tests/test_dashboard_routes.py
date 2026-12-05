@@ -1,0 +1,97 @@
+import pytest
+from fastapi import HTTPException
+
+from infer import api
+
+
+class FakeGraph:
+    def __init__(self):
+        self.calls = []
+
+    def invoke(self, state, config):
+        self.calls.append((state, config))
+        return {"status": "needs_approval"}
+
+
+@pytest.fixture
+def fake_graph(monkeypatch):
+    graph = FakeGraph()
+    monkeypatch.setattr(api.app.state, "invoice_graph", graph, raising=False)
+    return graph
+
+
+def test_override_moves_held_run_to_approval_with_reason(monkeypatch, fake_graph):
+    recorded = {}
+    monkeypatch.setattr(
+        api,
+        "get_approval_run",
+        lambda run_id: {"run_id": run_id, "status": "held", "candidate": {"invoice_number": "INV-1"}},
+    )
+    monkeypatch.setattr(
+        api,
+        "override_held_approval_run",
+        lambda run_id, reason: recorded.update(run_id=run_id, reason=reason),
+    )
+
+    result = api.override_held_invoice("run-1", {"reason": "Supplier confirmed by phone"})
+
+    assert result["status"] == "needs_approval"
+    assert recorded == {"run_id": "run-1", "reason": "Supplier confirmed by phone"}
+    assert fake_graph.calls[0][1] == {"configurable": {"thread_id": "run-1"}}
+
+
+def test_override_requires_a_reason(fake_graph):
+    with pytest.raises(HTTPException) as error:
+        api.override_held_invoice("run-1", {"reason": " "})
+
+    assert error.value.status_code == 400
+    assert fake_graph.calls == []
+
+
+def test_override_rejects_runs_that_are_not_held(monkeypatch, fake_graph):
+    monkeypatch.setattr(
+        api,
+        "get_approval_run",
+        lambda run_id: {"run_id": run_id, "status": "posted", "candidate": {}},
+    )
+
+    with pytest.raises(HTTPException) as error:
+        api.override_held_invoice("run-1", {"reason": "Looks fine to me"})
+
+    assert error.value.status_code == 409
+    assert fake_graph.calls == []
+
+
+def test_list_runs_rejects_unknown_status():
+    with pytest.raises(HTTPException) as error:
+        api.list_runs(status="bogus", limit=10)
+
+    assert error.value.status_code == 400
+
+
+def test_simulator_answers_payment_status_from_records(monkeypatch):
+    monkeypatch.setattr(api.settings, "app_env", "local")
+    monkeypatch.setattr(api, "get_pending_approval_runs", lambda: [])
+    monkeypatch.setattr(api, "get_pending_reminder_drafts", lambda: [])
+    monkeypatch.setattr(api, "list_posted_invoices", lambda: [])
+    monkeypatch.setattr(
+        api,
+        "list_payments",
+        lambda: [
+            {
+                "utr": "UPI-1",
+                "payer_name": "Sharma",
+                "amount": "5000.00",
+                "match_status": "partial",
+                "matched_invoice_number": "INV-1042",
+                "invoice_total": "11800.00",
+                "created_at": "2026-12-04T10:00:00+00:00",
+            }
+        ],
+    )
+
+    result = api.simulate_dashboard_chat({"message": "Iska payment pending hai kya?"})
+
+    assert result["intent"] == "payment_status"
+    assert result["language"] == "hinglish"
+    assert "₹6,800.00 remaining" in result["reply"]

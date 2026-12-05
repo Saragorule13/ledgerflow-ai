@@ -17,9 +17,9 @@ def extract_invoice(normalized_input: NormalizedInput) -> InvoiceCandidate:
         line_items=[
             LineItem(
                 description="Office stationery bundle",
-                quantity=Decimal("2"),
+                quantity=Decimal(2),
                 unit_price=Decimal("500.00"),
-                tax_rate=Decimal("18"),
+                tax_rate=Decimal(18),
                 hsn_code="4820",
                 confidence=0.98,
             )

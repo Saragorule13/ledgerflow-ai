@@ -1,31 +1,16 @@
-import os
-
-from dotenv import load_dotenv
-from sie_sdk import SIEClient
-
+from infer.adapters.sie_client import ENRICHMENT_PROVISION_TIMEOUT_S, call_sie, model
 from infer.rules.hsn_matching import HSNCandidate
 
-
-load_dotenv()
-
-SIE_RERANK_MODEL = "Qwen/Qwen3-Reranker-0.6B"
+SIE_RERANK_MODEL = model("rerank")
 
 
 def rerank_hsn_candidates(
     description: str,
     candidates: list[HSNCandidate],
 ) -> list[HSNCandidate]:
+    """Reorder HSN candidates with the SIE reranker. Raises SIEUnavailableError on failure."""
     if not candidates:
         return []
-
-    api_key = os.environ.get("SIE_API_KEY")
-    if not api_key:
-        raise RuntimeError("SIE_API_KEY is not configured.")
-
-    client = SIEClient(
-        api_key=api_key,
-        base_url="https://api.superlinked.com",
-    )
 
     items = [
         {
@@ -38,25 +23,24 @@ def rerank_hsn_candidates(
         for index, candidate in enumerate(candidates)
     ]
 
-    ranked = client.score(
-        SIE_RERANK_MODEL,
-        {"text": description},
-        items,
+    ranked = call_sie(
+        "HSN rerank",
+        lambda sie: sie.score(
+            SIE_RERANK_MODEL,
+            {"text": description},
+            items,
+            instruction="Find the HSN or SAC tariff heading that best describes this invoice line item.",
+            provision_timeout_s=ENRICHMENT_PROVISION_TIMEOUT_S,
+        ),
     )
 
-    reranked_candidates: list[HSNCandidate] = []
-
-    for result in ranked["scores"]:
-        item_index = int(result["item_id"])
-        original = candidates[item_index]
-
-        reranked_candidates.append(
-            HSNCandidate(
-                code=original.code,
-                description=original.description,
-                score=round(float(result["score"]), 3),
-                source="sie_rerank",
-            )
+    # SIE returns scores sorted by relevance, highest first.
+    return [
+        HSNCandidate(
+            code=candidates[int(result["item_id"])].code,
+            description=candidates[int(result["item_id"])].description,
+            score=round(float(result["score"]), 3),
+            source="sie_rerank",
         )
-
-    return reranked_candidates
+        for result in ranked["scores"]
+    ]

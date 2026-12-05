@@ -1,4 +1,3 @@
-from pathlib import Path
 
 import pytest
 
@@ -14,7 +13,7 @@ class FakeSIEClient:
         self.model = None
         self.item = None
 
-    def extract(self, model, item):
+    def extract(self, model, item, **options):
         self.model = model
         self.item = item
         return {"data": {"text": "Payment kar dena hai"}}

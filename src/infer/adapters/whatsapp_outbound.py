@@ -1,8 +1,12 @@
 import json
+import logging
+import urllib.error
 import urllib.request
 from typing import Any, Literal
 
 from infer.rules.reply_rules import validate_outgoing_message
+
+logger = logging.getLogger(__name__)
 
 
 class WhatsAppOutboundError(RuntimeError):
@@ -47,6 +51,18 @@ def build_approval_message(
     }
 
 
+def build_text_message(recipient: str, text: str) -> dict[str, Any]:
+    guard = validate_outgoing_message(text)
+    if guard.status == "hold":
+        raise WhatsAppOutboundError(guard.reason)
+    return {
+        "messaging_product": "whatsapp",
+        "to": recipient,
+        "type": "text",
+        "text": {"preview_url": False, "body": text},
+    }
+
+
 def parse_approval_reply(payload: dict[str, Any]) -> tuple[str, Literal["approve", "reject"]]:
     try:
         reply_id = payload["entry"][0]["changes"][0]["value"]["messages"][0][
@@ -81,5 +97,15 @@ def send_meta_message(
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        try:
+            detail = error.read().decode("utf-8", errors="replace")
+        except OSError:
+            detail = error.reason or "unknown HTTP error"
+        logger.error("Meta WhatsApp API rejected outbound message: %s", detail)
+        raise WhatsAppOutboundError(
+            f"Meta WhatsApp API rejected the message (HTTP {error.code})."
+        ) from error
     except (OSError, json.JSONDecodeError) as error:
+        logger.exception("Could not send WhatsApp message through Meta")
         raise WhatsAppOutboundError("Could not send WhatsApp message.") from error

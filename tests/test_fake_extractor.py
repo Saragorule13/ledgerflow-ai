@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from infer.adapters.fake_extractor import extract_invoice
 from infer.schemas.invoice import NormalizedInput
@@ -10,7 +10,7 @@ def test_extracts_fake_invoice_candidate():
         filename="fake_invoice_demo.pdf",
         mime_type="application/pdf",
         storage_path="data/media/fake_invoice_demo.pdf",
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
     )
 
     candidate = extract_invoice(normalized_input)

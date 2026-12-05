@@ -17,15 +17,15 @@ def make_invoice(
         supplier_gstin=gstin,
         invoice_number="DEMO-001",
         currency="INR",
-        subtotal=Decimal("1000"),
-        tax_amount=Decimal("180"),
-        total_amount=Decimal("1180"),
+        subtotal=Decimal(1000),
+        tax_amount=Decimal(180),
+        total_amount=Decimal(1180),
         line_items=[
             LineItem(
                 description=description,
-                quantity=Decimal("2"),
-                unit_price=Decimal("500"),
-                tax_rate=Decimal("18"),
+                quantity=Decimal(2),
+                unit_price=Decimal(500),
+                tax_rate=Decimal(18),
                 hsn_code="4820",
                 confidence=0.95,
             )

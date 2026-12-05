@@ -6,14 +6,24 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_env: str = "local"
     app_name: str = "infer"
+    api_key: str | None = None
     database_url: str = "postgresql://infer:infer_dev@localhost:5432/infer"
     api_host: str = "127.0.0.1"
     api_port: int = 8000
-    whatsapp_verify_token: str = "dev-verify-token"
+    whatsapp_verify_token: str | None = None
     whatsapp_app_secret: str | None = None
     whatsapp_access_token: str | None = None
     whatsapp_phone_number_id: str | None = None
     whatsapp_graph_api_version: str = "v24.0"
+    whatsapp_auto_process: bool = False
+    whatsapp_send_enabled: bool = False
+    whatsapp_provider: str = "meta"
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_whatsapp_from: str | None = None
+    twilio_webhook_url: str | None = None
+    twilio_content_sid: str | None = None
+    twilio_template_variables: bool = False
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

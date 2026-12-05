@@ -11,7 +11,7 @@ def verify_meta_signature(
     app_secret: str | None,
 ) -> bool:
     if not app_secret:
-        return True
+        return False
     if not signature_header or not signature_header.startswith("sha256="):
         return False
 

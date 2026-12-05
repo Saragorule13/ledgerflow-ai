@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -71,5 +71,5 @@ def store_upload(
         filename=Path(filename).name,
         mime_type=content_type,
         storage_path=str(stored_path),
-        received_at=datetime.now(timezone.utc),
+        received_at=datetime.now(UTC),
     )

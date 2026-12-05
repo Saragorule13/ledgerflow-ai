@@ -1,6 +1,5 @@
 from infer.rules.party_matching import match_party
 
-
 KNOWN_PARTIES = [
     "Sharma Traders & Co.",
     "Gupta Wholesale",

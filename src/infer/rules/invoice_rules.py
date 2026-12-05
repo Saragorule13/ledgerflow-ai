@@ -30,7 +30,7 @@ def validate_invoice_totals(
             item.quantity * item.unit_price
             for item in invoice.line_items
         ),
-        Decimal("0"),
+        Decimal(0),
     )
 
     calculated_tax = sum(
@@ -38,10 +38,10 @@ def validate_invoice_totals(
             item.quantity
             * item.unit_price
             * item.tax_rate
-            / Decimal("100")
+            / Decimal(100)
             for item in invoice.line_items
         ),
-        Decimal("0"),
+        Decimal(0),
     )
 
     calculated_total = calculated_subtotal + calculated_tax
