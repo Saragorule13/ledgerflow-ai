@@ -8,6 +8,10 @@
 
 **Proof:** Each decision has structured JSON, confidence and rule reasons, an approval/rejection event, and an audit trace. The system is tested with repeatable fixtures and API checks.
 
+## Architecture
+<img width="773" height="417" alt="image" src="https://github.com/user-attachments/assets/e3b5c931-0e0d-4095-bf8b-9800a9554647" />
+
+
 ## Current status
 
 The local foundation is working:
