@@ -36,6 +36,9 @@ const STATUS_META: Record<string, StatusMeta> = {
   unmatched: { label: "Unmatched", tone: "neutral" },
   needs_clarification: { label: "Needs clarification", tone: "info" },
   reminder_pending: { label: "Reminder pending", tone: "warning" },
+  sent: { label: "Sent", tone: "success" },
+  delivery_failed: { label: "Delivery failed", tone: "danger" },
+  superseded: { label: "Superseded", tone: "neutral" },
   approved: { label: "Approved", tone: "success" },
   queued: { label: "Queued", tone: "info" },
   processed: { label: "Processed", tone: "success" },
@@ -250,6 +253,8 @@ export type QueueItem =
       receivedAt: string;
       search: string;
       run: ApprovalRun;
+      /** Pending collection reminder for this posted invoice (no payment yet). */
+      reminder: ReminderApproval | null;
     }
   | {
       key: string;
@@ -274,12 +279,19 @@ export function buildQueueItems(
   reminders: ReminderApproval[],
   options: { includeArchived?: boolean } = {},
 ): QueueItem[] {
+  const collectionByInvoice = new Map(
+    reminders
+      .filter((reminder) => reminder.payment_id === null && reminder.invoice_number && reminder.status === "needs_approval")
+      .map((reminder) => [reminder.invoice_number!.toUpperCase(), reminder]),
+  );
   const invoiceItems: QueueItem[] = runs
     .filter((run) => options.includeArchived || run.status !== "archived")
     .map((run) => {
       const candidate = run.candidate ?? {};
       const vendor = supplierName(candidate);
       const reference = candidate.invoice_number ?? "No invoice number";
+      const collection =
+        run.status === "posted" && candidate.invoice_number ? collectionByInvoice.get(candidate.invoice_number.toUpperCase()) ?? null : null;
       return {
         key: `run:${run.run_id}`,
         kind: "invoice" as const,
@@ -294,10 +306,13 @@ export function buildQueueItems(
         receivedAt: run.created_at,
         search: [vendor, reference, supplierGstin(candidate), run.run_id].filter(Boolean).join(" ").toLowerCase(),
         run,
+        reminder: collection,
       };
     });
 
-  const reminderByPayment = new Map(reminders.map((reminder) => [reminder.payment_id, reminder]));
+  const reminderByPayment = new Map(
+    reminders.filter((reminder) => reminder.payment_id !== null).map((reminder) => [reminder.payment_id, reminder]),
+  );
   const paymentItems: QueueItem[] = payments
     .filter((payment) => payment.state === "partial" || payment.state === "overpaid")
     .map((payment) => ({
@@ -325,7 +340,7 @@ export function matchesTab(item: QueueItem, tab: QueueTab): boolean {
     case "all":
       return true;
     case "needs_approval":
-      return item.kind === "invoice" ? item.status === "needs_approval" : item.reminder?.status === "needs_approval";
+      return item.status === "needs_approval" || item.reminder?.status === "needs_approval";
     case "held":
       return item.kind === "invoice" && item.status === "held";
     case "partial":
@@ -349,7 +364,7 @@ export function statusPriority(item: QueueItem): number {
     rejected: 5,
     posted: 6,
   };
-  if (item.kind === "payment" && item.reminder?.status === "needs_approval") return 1;
+  if (item.reminder?.status === "needs_approval") return 1;
   return order[item.status] ?? 4;
 }
 
@@ -446,6 +461,10 @@ const AUDIT_EVENT_META: Record<string, { title: string; category: ActivityCatego
   reminder_approved: { title: "Reminder approved", category: "approval", tone: "success", status: "approved" },
   reminder_rejected: { title: "Reminder rejected", category: "rejection", tone: "danger", status: "rejected" },
   tally_export_created: { title: "Exported to TallyPrime", category: "posting", tone: "success", status: "processed" },
+  reminder_drafted: { title: "Payment reminder drafted", category: "payment", tone: "info", status: "needs_approval" },
+  reminder_sent: { title: "Payment reminder sent", category: "payment", tone: "success", status: "sent" },
+  reminder_delivery_failed: { title: "Reminder delivery failed", category: "payment", tone: "danger", status: "failed" },
+  reminder_superseded: { title: "Reminder replaced by a newer amount", category: "payment", tone: "neutral", status: "superseded" },
   tally_settings_updated: { title: "TallyPrime mapping updated", category: "approval", tone: "info", status: "processed" },
 };
 

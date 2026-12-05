@@ -25,7 +25,7 @@ import { useApprovalActions } from "./actions";
 import { useData } from "./data";
 import { buildDemoConversation } from "./demoConversation";
 import { failedRules, ruleCounts, ruleLabel, supplierName } from "./domain";
-import { formatINR } from "./format";
+import { formatINR, formatINRShort } from "./format";
 import { usePreviews, type FilePreview } from "./previews";
 
 // ---------------------------------------------------------------------------
@@ -85,12 +85,20 @@ export type ChatMessage =
   | (Base & { from: "agent"; kind: "invoice"; invoice: InvoiceSummary; fileId: string | null })
   | (Base & { from: "agent"; kind: "approval"; invoice: InvoiceSummary; reply: string; failures: { rule: string; reason: string }[]; language?: ChatLanguage })
   | (Base & { from: "agent"; kind: "payment"; title: string; rows: PaymentRowSummary[]; balance?: { invoiceNumber: string; total: string | null; paid: string; due: string | null; excess: string } })
-  | (Base & { from: "agent"; kind: "reminder"; reminderId: number | null; payer: string; invoiceNumber: string | null; amountDue: string | null; message?: string })
+  | (Base & { from: "agent"; kind: "reminder"; reminderId: number | null; payer: string; invoiceNumber: string | null; amountDue: string | null; message?: string; status?: string })
   | (Base & { from: "agent"; kind: "error"; text: string; retry: RetryAction | null; unavailable: boolean })
   | DocumentAttachmentMessage
   | (Base & { from: "system"; kind: "divider"; text: string; tone: "demo" | "live" });
 
 const STORAGE_KEY = "ledgerflow.simulator.v1";
+
+/** Mirrors infer.tally.setup_chat.is_setup_request so the request reaches the backend instead of exporting. */
+function isTallySetupRequest(text: string): boolean {
+  return (
+    /\b(set\s*up|setup|configure|connect|change|update|edit)\b.*\btally(\s*prime)?\b|\btally(\s*prime)?\b.*\b(set\s*up|setup|settings?|details?|config(uration)?|ledgers?|gstin|mapping)\b/i.test(text) ||
+    /(टैली|टेली).*(सेटअप|सेट अप|विवरण|जानकारी|सेटिंग|लेजर|लेज़र|GSTIN)|(सेटअप|सेट अप|सेट करें|सेट करो).*(टैली|टेली|tally)/i.test(text)
+  );
+}
 
 const STAGES: Record<FileKind, string[]> = {
   pdf: ["Uploading", "Reading invoice", "Extracting details", "Running checks", "Waiting for approval"],
@@ -155,6 +163,7 @@ type ChatContextValue = {
   approveInvoice: (invoice: InvoiceSummary, overrideReason?: string) => Promise<void>;
   rejectInvoice: (invoice: InvoiceSummary) => Promise<void>;
   approveReminder: (reminderId: number, payer: string) => Promise<void>;
+  cancelReminder: (reminderId: number) => Promise<void>;
   exportToTally: (invoice: InvoiceSummary, format?: TallyFormat) => Promise<void>;
   retry: (messageId: string) => Promise<void>;
   loadDemo: () => void;
@@ -176,8 +185,17 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [unread, setUnread] = useState(0);
   const [language, setLanguage] = useState<ChatLanguage>("english");
   const [focus, setFocus] = useState<InvoiceFocus>(null);
+  // Identifies this chat to the backend, which keeps TallyPrime setup answers per conversation.
+  const [conversationId, setConversationId] = useState(() => newId());
+  // True while the backend is asking TallyPrime setup questions: every reply goes to it.
+  const [tallySetup, setTallySetup] = useState(false);
   const files = useRef(new Map<string, File>());
   const inFlightExports = useRef(new Set<string>());
+  // Lets sendText (defined earlier) call the reminder actions defined below.
+  const reminderActions = useRef<{ approve: (id: number, payer: string) => Promise<void>; cancel: (id: number) => Promise<void> }>({
+    approve: async () => undefined,
+    cancel: async () => undefined,
+  });
   const filePreviews = useRef(new Map<string, FilePreview>());
   const viewing = useRef(false);
   const hydrated = useRef(false);
@@ -187,7 +205,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const saved = JSON.parse(raw) as { messages: ChatMessage[]; focus: InvoiceFocus; language: ChatLanguage };
+        const saved = JSON.parse(raw) as { messages: ChatMessage[]; focus: InvoiceFocus; language: ChatLanguage; conversationId?: string; tallySetup?: boolean };
         // Requests cannot resume after a reload; mark anything in flight as interrupted.
         setMessages(
           saved.messages.map((message) =>
@@ -200,6 +218,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         );
         setFocus(saved.focus);
         setLanguage(saved.language ?? "english");
+        if (saved.conversationId) setConversationId(saved.conversationId);
+        setTallySetup(Boolean(saved.tallySetup));
       }
     } catch {
       window.sessionStorage.removeItem(STORAGE_KEY);
@@ -209,8 +229,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated.current) return;
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages, focus, language }));
-  }, [messages, focus, language]);
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages, focus, language, conversationId, tallySetup }));
+  }, [messages, focus, language, conversationId, tallySetup]);
 
   const append = useCallback((...next: ChatMessage[]) => {
     setMessages((current) => [...current, ...next]);
@@ -249,11 +269,39 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setBusy(true);
       setTyping(true);
       try {
-        const reply = await api.simulateChat(text, focus ? { run_id: focus.runId, invoice_number: focus.invoiceNumber, invoice_total: focus.total ?? undefined } : undefined);
+        const reply = await api.simulateChat(text, {
+          conversation_id: conversationId,
+          language,
+          ...(focus ? { run_id: focus.runId, invoice_number: focus.invoiceNumber, invoice_total: focus.total ?? undefined } : {}),
+        });
         update(vendorMessageId, { delivery: "read" });
         setLanguage(reply.language);
+        const setupActive = reply.intent === "tally_setup" && reply.data?.active === true;
+        setTallySetup(setupActive);
+        if (reply.intent === "tally_setup" && reply.data?.status === "saved") void refresh(["audit"]);
         const next: ChatMessage[] = [{ id: newId(), at: nowIso(), from: "agent", kind: "text", text: reply.reply, language: reply.language }];
         const data = reply.data ?? {};
+        if (reply.intent === "payment_reminder") {
+          const reminder = data.reminder as Record<string, unknown> | null | undefined;
+          const drafted = (data.status === "draft_created" || data.status === "existing_draft") && reminder && typeof reminder.reminder_id === "number";
+          if (drafted) {
+            next.push({
+              id: newId(),
+              at: nowIso(),
+              from: "agent",
+              kind: "reminder",
+              reminderId: reminder.reminder_id as number,
+              payer: String(data.payer_name ?? reminder.payer_name ?? "the customer"),
+              invoiceNumber: String(data.invoice_number ?? reminder.invoice_number ?? ""),
+              amountDue: (data.amount_due as string | null) ?? null,
+              message: typeof reminder.message === "string" ? reminder.message : undefined,
+              status: "needs_approval",
+            });
+          }
+          if (typeof data.invoice_number === "string" && typeof data.invoice_run_id === "string") {
+            setFocus({ runId: data.invoice_run_id, invoiceNumber: data.invoice_number, total: (data.invoice_total as string | null) ?? null });
+          }
+        }
         if (reply.intent === "payment_status" && typeof data.invoice_number === "string") {
           const rows = (Array.isArray(data.payments) ? data.payments : []) as Record<string, unknown>[];
           next.push({
@@ -351,7 +399,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setBusy(false);
       }
     },
-    [append, failure, focus, update],
+    [append, conversationId, failure, focus, language, refresh, update],
   );
 
   // ---------------------------------------------------------------- TallyPrime
@@ -367,7 +415,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const record = await api.createTallyExport(invoice.runId, format);
         const summary = record.summary;
         const defaultsNote = summary.defaults_used.length
-          ? `\nDefault ledger names are used for ${summary.defaults_used.map((name) => name.replace(/_/g, " ")).join(", ")}; check they exist in TallyPrime.`
+          ? `\nDefault ledger names are used for ${summary.defaults_used.map((name) => name.replace(/_/g, " ")).join(", ")}; check they exist in TallyPrime, or reply SET UP TALLY to enter your own ledger names.`
           : "";
         append(
           {
@@ -439,8 +487,28 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!text || busy) return;
       const id = newId();
       append({ id, at: nowIso(), from: "vendor", kind: "text", text, delivery: "sent" });
-      // "Export to Tally" is handled here: it acts on the invoice in focus.
-      if (/\btally\b/i.test(text)) {
+      // TallyPrime setup is a backend conversation: while it runs, or when the
+      // user asks for it, every message is an answer to its current question.
+      if (tallySetup || isTallySetupRequest(text)) {
+        await runText(text, id);
+        return;
+      }
+      // "Yes" / "No" answers the latest reminder question ("Shall I send it?").
+      const pendingReminder = [...messages]
+        .reverse()
+        .find((message) => message.kind === "reminder" && !message.demo && message.reminderId !== null && (message.status ?? "needs_approval") === "needs_approval");
+      if (pendingReminder && pendingReminder.kind === "reminder" && pendingReminder.reminderId !== null) {
+        const yes = /^(yes|y|yeah|haan|haa|ha|ji|send|send it|ok|okay|approve|bhej do|bhejo|हाँ|हां)\b/i.test(text);
+        const no = /^(no|n|nahi|nahin|cancel|mat bhejo|don't|dont|नहीं)\b/i.test(text);
+        if (yes || no) {
+          update(id, { delivery: "read" });
+          if (yes) await reminderActions.current.approve(pendingReminder.reminderId, pendingReminder.payer);
+          else await reminderActions.current.cancel(pendingReminder.reminderId);
+          return;
+        }
+      }
+      // "Export to Tally" / "Export to TallyPrime" acts on the invoice in focus.
+      if (/\btally(\s*prime)?\b/i.test(text)) {
         update(id, { delivery: "read" });
         if (!focus) {
           append({
@@ -466,7 +534,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
       await runText(text, id);
     },
-    [append, busy, exportToTally, focus, language, runText, update],
+    [append, busy, exportToTally, focus, language, messages, runText, tallySetup, update],
   );
 
   // ---------------------------------------------------------------- files
@@ -692,29 +760,86 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [actions, append, language],
   );
 
+  /** Keep every card for this reminder in step with the decision. */
+  const setReminderStatus = useCallback((reminderId: number, status: string) => {
+    setMessages((current) =>
+      current.map((message) => (message.kind === "reminder" && message.reminderId === reminderId ? { ...message, status } : message)),
+    );
+  }, []);
+
   const approveReminder = useCallback(
     async (reminderId: number, payer: string) => {
+      const card = messages.find((message) => message.kind === "reminder" && message.reminderId === reminderId);
+      const amountDue = card && card.kind === "reminder" ? card.amountDue : null;
       try {
-        await actions.decideReminder(reminderId, "approve");
+        const result = await actions.decideReminder(reminderId, "approve");
+        const delivery = result.delivery;
+        const amount = formatINRShort(amountDue ?? result.amount_due);
+        setReminderStatus(reminderId, delivery?.status ?? result.status);
+        if (delivery?.status === "delivery_failed") {
+          append({
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            language,
+            text: say(
+              language,
+              `Reminder approved for ${payer}, but it could not be delivered: ${delivery.error ?? "unknown error"}. Nothing was sent.`,
+              `${payer} ka reminder approve hua, lekin deliver nahi ho paya: ${delivery.error ?? "unknown error"}.`,
+              `${payer} का रिमाइंडर स्वीकृत हुआ, पर भेजा नहीं जा सका: ${delivery.error ?? "unknown error"}।`,
+            ),
+          });
+          return;
+        }
+        const channel =
+          delivery?.channel === "whatsapp"
+            ? say(language, "Delivered on WhatsApp.", "WhatsApp par deliver hua.", "WhatsApp पर भेजा गया।")
+            : say(language, "Delivered via the WhatsApp Simulator.", "WhatsApp Simulator se deliver hua.", "WhatsApp Simulator से भेजा गया।");
         append({
           id: newId(),
           at: nowIso(),
           from: "agent",
           kind: "text",
           language,
-          text: say(
-            language,
-            `✅ Reminder approved for ${payer} and recorded in the audit trail. Delivery to the customer is not connected in this simulator.`,
-            `✅ ${payer} ke liye reminder approve ho gaya aur audit trail mein record hua. Simulator se customer ko message nahi jaata.`,
-            `✅ ${payer} के लिए रिमाइंडर मंज़ूर हुआ और ऑडिट में दर्ज हुआ। सिम्युलेटर से ग्राहक को संदेश नहीं भेजा जाता।`,
-          ),
+          text:
+            say(
+              language,
+              `Reminder approved for ${payer}. The ${amount} payment reminder has been sent.`,
+              `${payer} ka reminder approve ho gaya. ${amount} ka payment reminder bhej diya gaya hai.`,
+              `${payer} का रिमाइंडर स्वीकृत हुआ। ${amount} का भुगतान रिमाइंडर भेज दिया गया है।`,
+            ) + `\n${channel}`,
         });
       } catch (error) {
         append(failure(error, null));
       }
     },
-    [actions, append, failure, language],
+    [actions, append, failure, language, messages, setReminderStatus],
   );
+
+  const cancelReminder = useCallback(
+    async (reminderId: number) => {
+      try {
+        await actions.decideReminder(reminderId, "reject");
+        setReminderStatus(reminderId, "rejected");
+        append({
+          id: newId(),
+          at: nowIso(),
+          from: "agent",
+          kind: "text",
+          language,
+          text: say(language, "Reminder cancelled. Nothing was sent.", "Reminder cancel kar diya. Kuch nahi bheja gaya.", "रिमाइंडर रद्द किया गया। कुछ नहीं भेजा गया।"),
+        });
+      } catch (error) {
+        append(failure(error, null));
+      }
+    },
+    [actions, append, failure, language, setReminderStatus],
+  );
+
+  useEffect(() => {
+    reminderActions.current = { approve: approveReminder, cancel: cancelReminder };
+  }, [approveReminder, cancelReminder]);
 
   const retry = useCallback(
     async (messageId: string) => {
@@ -748,6 +873,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setFocus(null);
     setLanguage("english");
     setUnread(0);
+    // A new conversation id leaves any unfinished TallyPrime setup behind (it expires after 30 minutes).
+    setConversationId(newId());
+    setTallySetup(false);
     files.current.clear();
     filePreviews.current.clear();
     window.sessionStorage.removeItem(STORAGE_KEY);
@@ -771,6 +899,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       approveInvoice,
       rejectInvoice,
       approveReminder,
+      cancelReminder,
       exportToTally,
       retry,
       loadDemo,
@@ -779,7 +908,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       getFilePreview,
       isActionPending: actions.isPending,
     }),
-    [messages, busy, typing, unread, language, focus, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
+    [messages, busy, typing, unread, language, focus, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, cancelReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
   );
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

@@ -35,6 +35,13 @@ export function formatINR(value: unknown, fallback = "—"): string {
   return parsed === null ? fallback : inrFormatter.format(parsed);
 }
 
+/** ₹11,800 for whole rupees, ₹11,800.50 otherwise. */
+export function formatINRShort(value: unknown, fallback = "—"): string {
+  const parsed = toNumber(value);
+  if (parsed === null) return fallback;
+  return Number.isInteger(Math.round(parsed * 100) / 100) ? inrFormatter.format(parsed).replace(/\.00$/, "") : inrFormatter.format(parsed);
+}
+
 export function formatCompactINR(value: unknown, fallback = "—"): string {
   const parsed = toNumber(value);
   return parsed === null ? fallback : compactInrFormatter.format(parsed);

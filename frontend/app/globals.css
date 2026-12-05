@@ -2362,6 +2362,21 @@ mark {
   color: var(--wa-green-dark);
 }
 
+.callout .reminder-preview {
+  margin-top: 8px;
+}
+
+.chat-reminder-draft {
+  margin: 6px 0 0;
+  padding-left: 8px;
+  border-left: 2px solid #cfeedd;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-style: italic;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .drawer-layer {
   position: fixed;
   inset: 0;
@@ -4946,5 +4961,29 @@ a.timeline-link:hover {
 @media (max-width: 760px) {
   .supplier-form {
     grid-template-columns: 1fr;
+  }
+}
+
+/* WhatsApp Simulator full screen: covers the app shell (sidebar, top bar,
+   bottom nav). Drawers (z 60), dialogs (top layer) and toasts (z 200) stay above. */
+.wa-shell.wa-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: 100dvh;
+  padding: 14px 18px 18px;
+  background: var(--bg);
+  animation: fade-in 0.15s ease-out;
+}
+
+.wa-shell.wa-fullscreen .wa-app {
+  max-width: 1680px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+@media (max-width: 640px) {
+  .wa-shell.wa-fullscreen {
+    padding: 8px;
   }
 }

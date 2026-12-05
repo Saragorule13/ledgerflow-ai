@@ -209,6 +209,7 @@ export function ApprovalCard({ item, href }: { item: QueueItem; href: string }) 
           {isInvoice ? (
             <>
               <StatusBadge status={item.status} size="sm" />
+              {item.reminder?.status === "needs_approval" && <StatusBadge size="sm" status="reminder_pending" />}
               {item.rules.total > 0 && (
                 <span className="muted small">
                   {item.rules.passed}/{item.rules.total} checks

@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useMemo, useState } from "react";
-import { RunActions } from "../../components/domain/ApprovalActions";
+import { ReminderActions, RunActions } from "../../components/domain/ApprovalActions";
 import { InvoiceDetail } from "../../components/domain/InvoiceDetail";
 import { PaymentDetail } from "../../components/domain/PaymentDetail";
 import { RuleResultList } from "../../components/domain/RuleResultList";
@@ -118,7 +118,10 @@ function ApprovalQueue() {
       header: "Status",
       render: (item) =>
         item.kind === "invoice" ? (
-          <StatusBadge status={item.status} />
+          <div className="cell-stack">
+            <StatusBadge status={item.status} />
+            {item.reminder?.status === "needs_approval" && <StatusBadge size="sm" status="reminder_pending" />}
+          </div>
         ) : (
           <div className="cell-stack">
             <PaymentStateBadge payment={item.payment} />
@@ -193,8 +196,32 @@ function ApprovalQueue() {
         title={selected ? (selected.kind === "invoice" ? `${selected.reference}` : `Payment ${selected.payment.utr}`) : ""}
         subtitle={selected?.vendor}
         onClose={close}
-        footer={selected?.kind === "invoice" && (selected.status === "needs_approval" || selected.status === "held") ? <RunActions run={selected.run} onDone={(action) => { if (action !== "override") close(); }} /> : undefined}
+        footer={
+          selected?.kind === "invoice" && (selected.status === "needs_approval" || selected.status === "held") ? (
+            <RunActions run={selected.run} onDone={(action) => { if (action !== "override") close(); }} />
+          ) : selected?.kind === "invoice" && selected.reminder?.status === "needs_approval" ? (
+            <ReminderActions
+              reminderId={selected.reminder.reminder_id}
+              message={selected.reminder.message}
+              payer={selected.reminder.payer_name ?? selected.vendor}
+              amountDue={selected.reminder.amount_due}
+              onDone={close}
+            />
+          ) : undefined
+        }
       >
+        {selected?.kind === "invoice" && selected.reminder?.status === "needs_approval" && (
+          <div className="callout callout-warning">
+            <Icon name="clock" size={16} />
+            <div>
+              <strong>Payment reminder waiting for approval.</strong> {formatINR(selected.reminder.amount_due)} is outstanding on {selected.reference}. Nothing is sent until you approve.
+              <blockquote className="reminder-preview">
+                <Icon name="chat" size={14} />
+                <p>{selected.reminder.message}</p>
+              </blockquote>
+            </div>
+          </div>
+        )}
         {selected?.kind === "invoice" && <InvoiceDetail runId={selected.run.run_id} showActions={false} />}
         {selected?.kind === "payment" && <PaymentDetail payment={selected.payment} />}
       </DetailDrawer>

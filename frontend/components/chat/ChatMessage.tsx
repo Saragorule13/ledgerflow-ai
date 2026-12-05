@@ -5,7 +5,7 @@ import type { ChatMessage as Message, Delivery, InvoiceSummary } from "../../lib
 import { useChat } from "../../lib/chat";
 import { useData } from "../../lib/data";
 import { statusMeta } from "../../lib/domain";
-import { formatBytes, formatINR, formatPercent, formatTime, humanize, toNumber } from "../../lib/format";
+import { formatBytes, formatINR, formatINRShort, formatPercent, formatTime, humanize, toNumber } from "../../lib/format";
 import type { FilePreview } from "../../lib/previews";
 import { StatusBadge } from "../ui/Badges";
 import { Icon } from "../ui/Icon";
@@ -347,20 +347,22 @@ function PaymentCard({ message }: { message: Extract<Message, { kind: "payment" 
 function ReminderCard({
   message,
   onApprove,
-  onPreview,
+  onCancel,
 }: {
   message: Extract<Message, { kind: "reminder" }>;
   onApprove: (reminderId: number, payer: string) => void;
-  onPreview: (text: string) => void;
+  onCancel: (reminderId: number) => void;
 }) {
   const { reminders, paymentViews } = useData();
   const { isActionPending } = useChat();
   const pendingReminder = message.reminderId ? reminders.find((item) => item.reminder_id === message.reminderId) : undefined;
   const settledStatus = message.reminderId ? paymentViews.find((payment) => payment.reminder_id === message.reminderId)?.reminder_status : undefined;
-  const status = message.demo ? "needs_approval" : pendingReminder ? "needs_approval" : settledStatus ?? "needs_approval";
+  // The chat's own record of the decision wins; then the live queue; then payments.
+  const status = message.demo ? "needs_approval" : message.status && message.status !== "needs_approval" ? message.status : pendingReminder ? "needs_approval" : settledStatus ?? message.status ?? "needs_approval";
   const text = message.message ?? pendingReminder?.message;
   const busy = message.reminderId ? isActionPending(`reminder:${message.reminderId}`) : false;
   const decided = status !== "needs_approval";
+  const sent = status === "sent" || status === "approved";
 
   return (
     <div className="chat-card">
@@ -370,12 +372,13 @@ function ReminderCard({
         <StatusBadge status={decided ? status : "reminder_pending"} size="sm" />
       </div>
       <p className="chat-card-text">
-        {formatINR(message.amountDue)} due from {message.payer}
+        <strong>{formatINRShort(message.amountDue)}</strong> due from {message.payer}
         {message.invoiceNumber ? ` on ${message.invoiceNumber}` : ""}.
       </p>
+      {text && <p className="chat-reminder-draft">“{text}”</p>}
       {decided ? (
         <p className={`chat-decision tone-${statusMeta(status).tone}`}>
-          <Icon name={status === "approved" ? "checkCircle" : "xCircle"} size={14} /> Reminder {statusMeta(status).label.toLowerCase()}
+          <Icon name={sent ? "checkCircle" : "xCircle"} size={14} /> {status === "sent" ? "Reminder sent" : `Reminder ${statusMeta(status).label.toLowerCase()}`}
         </p>
       ) : (
         <div className="chat-card-actions">
@@ -385,17 +388,21 @@ function ReminderCard({
             disabled={Boolean(message.demo) || busy || !message.reminderId}
             onClick={() => message.reminderId && onApprove(message.reminderId, message.payer)}
           >
-            <Icon name="check" size={14} /> {busy ? "Working…" : "Approve reminder"}
+            <Icon name="check" size={14} /> {busy ? "Sending…" : "Approve reminder"}
           </button>
-          <button type="button" className="chat-btn" disabled={!text} onClick={() => text && onPreview(text)}>
-            <Icon name="edit" size={14} /> Review message
+          <button
+            type="button"
+            className="chat-btn danger"
+            disabled={Boolean(message.demo) || busy || !message.reminderId}
+            onClick={() => message.reminderId && onCancel(message.reminderId)}
+          >
+            <Icon name="close" size={14} /> Cancel
           </button>
         </div>
       )}
     </div>
   );
 }
-
 function DocumentCard({ message, onViewExport }: { message: Extract<Message, { kind: "document" }>; onViewExport: (exportId: number) => void }) {
   const isJson = message.fileType === "application/json";
   const downloadable = Boolean(message.downloadUrl) && !message.demo;
@@ -450,6 +457,7 @@ export type ChatMessageHandlers = {
   onReject: (invoice: InvoiceSummary) => void;
   onApproveReminder: (reminderId: number, payer: string) => void;
   onPreviewReminder: (text: string) => void;
+  onCancelReminder: (reminderId: number) => void;
   onRetry: (messageId: string) => void;
   onExportTally: (invoice: InvoiceSummary) => void;
   onViewExport: (exportId: number) => void;
@@ -529,7 +537,7 @@ export const ChatMessageView = memo(function ChatMessageView({ message, handlers
     case "reminder":
       return (
         <Bubble side="in" wide tone="card">
-          <ReminderCard message={message} onApprove={handlers.onApproveReminder} onPreview={handlers.onPreviewReminder} />
+          <ReminderCard message={message} onApprove={handlers.onApproveReminder} onCancel={handlers.onCancelReminder} />
           <Meta at={message.at} demo={message.demo} />
         </Bubble>
       );

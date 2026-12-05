@@ -31,7 +31,7 @@ export default function OverviewPage() {
   const actionable = useMemo(
     () =>
       queue
-        .filter((item) => (item.kind === "invoice" ? item.status === "needs_approval" || item.status === "held" : item.reminder?.status === "needs_approval" || item.status === "overpaid"))
+        .filter((item) => item.reminder?.status === "needs_approval" || (item.kind === "invoice" ? item.status === "needs_approval" || item.status === "held" : item.status === "overpaid"))
         .sort((a, b) => statusPriority(a) - statusPriority(b) || new Date(b.receivedAt).getTime() - new Date(a.receivedAt).getTime()),
     [queue],
   );

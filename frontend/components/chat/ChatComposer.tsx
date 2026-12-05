@@ -10,6 +10,8 @@ export const SUGGESTED_PROMPTS = [
   "Show unmatched payments",
   "Explain this invoice",
   "Export to TallyPrime",
+  "Set up TallyPrime",
+  "Send payment reminder",
 ] as const;
 
 const EMOJI = ["👍", "🙏", "✅", "📄", "💰", "⏳", "😊", "❓"];

@@ -96,6 +96,33 @@ export function WhatsAppSimulator() {
   const [showContext, setShowContext] = useState(true);
   const [search, setSearch] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [fullScreen, setFullScreen] = useState(false);
+
+  // F toggles full screen (outside text fields); Esc leaves it unless a
+  // dialog or drawer is open, since Esc closes those first.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
+      if (event.key === "Escape" && fullScreen && !document.querySelector("dialog[open], .drawer-layer")) {
+        setFullScreen(false);
+      } else if ((event.key === "f" || event.key === "F") && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        setFullScreen((value) => !value);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [fullScreen]);
+
+  // Stop the page behind the overlay from scrolling.
+  useEffect(() => {
+    if (!fullScreen) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [fullScreen]);
   const [listQuery, setListQuery] = useState("");
   const [seen, setSeen] = useState<Record<string, number>>({});
 
@@ -206,6 +233,7 @@ export function WhatsAppSimulator() {
       },
       onReject: (invoice) => setRejecting(invoice),
       onApproveReminder: (reminderId, payer) => void chat.approveReminder(reminderId, payer),
+      onCancelReminder: (reminderId) => void chat.cancelReminder(reminderId),
       onPreviewReminder: (text) => setReminderText(text),
       onRetry: (messageId) => void chat.retry(messageId),
       onExportTally: (invoice) => void chat.exportToTally(invoice, "xml"),
@@ -230,7 +258,7 @@ export function WhatsAppSimulator() {
   const isSimulator = current.id === SIM_ID;
 
   return (
-    <div className="wa-shell">
+    <div className={`wa-shell ${fullScreen ? "wa-fullscreen" : ""}`} role={fullScreen ? "region" : undefined} aria-label={fullScreen ? "WhatsApp Simulator, full screen" : undefined}>
       <div className="wa-banner">
         <div className="wa-banner-title">
           <span className="wa-logo" aria-hidden="true">
@@ -248,6 +276,15 @@ export function WhatsAppSimulator() {
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={chat.reset} disabled={chat.busy || chat.messages.length === 0}>
             <Icon name="reset" size={14} /> Reset
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setFullScreen(!fullScreen)}
+            aria-pressed={fullScreen}
+            title={fullScreen ? "Exit full screen (Esc)" : "Full screen (F)"}
+          >
+            <Icon name={fullScreen ? "close" : "expand"} size={14} /> {fullScreen ? "Exit full screen" : "Full screen"}
           </button>
         </div>
       </div>

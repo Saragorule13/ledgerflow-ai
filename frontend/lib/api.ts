@@ -122,7 +122,8 @@ export type InvoiceApproval = ApprovalRun & { kind: "invoice"; next_action: stri
 export type ReminderApproval = {
   kind: "payment_reminder";
   reminder_id: number;
-  payment_id: number;
+  /** Null for collection reminders drafted before any payment arrived. */
+  payment_id: number | null;
   invoice_number: string | null;
   message: string;
   status: string;
@@ -132,8 +133,17 @@ export type ReminderApproval = {
   amount_received?: string;
   amount_due?: string | null;
   invoice_total?: string | null;
-  utr?: string;
+  utr?: string | null;
+  reminder_type?: "partial_payment" | "collection";
+  run_id?: string | null;
+  delivery_channel?: string | null;
+  delivery_status?: string | null;
+  sent_at?: string | null;
 };
+
+export type ReminderDelivery = { status: "sent" | "delivery_failed"; channel: "whatsapp" | "simulator"; recipient: string | null; error?: string };
+
+export type ReminderDecision = { status: string; delivery?: ReminderDelivery; payer_name?: string; amount_due?: string | null };
 
 export type Approval = InvoiceApproval | ReminderApproval;
 
@@ -191,7 +201,7 @@ export type PaymentSubmitResult = { payments: PaymentSubmitRow[] };
 
 export type ChatLanguage = "english" | "hinglish" | "hindi";
 
-export type ChatIntent = "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity";
+export type ChatIntent = "tally_setup" | "payment_reminder" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity";
 
 export type ChatReply = {
   user_message: string;
@@ -445,8 +455,8 @@ export const api = {
   rejectRun: (runId: string) => postJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/reject`),
   overrideRun: (runId: string, reason: string) =>
     postJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/override`, { reason }),
-  approveReminder: (reminderId: number) => postJson<{ status: string }>(`/reminders/${reminderId}/approve`),
-  rejectReminder: (reminderId: number) => postJson<{ status: string }>(`/reminders/${reminderId}/reject`),
+  approveReminder: (reminderId: number) => postJson<ReminderDecision>(`/reminders/${reminderId}/approve`),
+  rejectReminder: (reminderId: number) => postJson<ReminderDecision>(`/reminders/${reminderId}/reject`),
   archiveDemoRuns: () => postJson<{ archived_count: number; message: string }>("/dev/approvals/archive-demo"),
 
   submitInvoice: (file: File, onProgress?: (fraction: number) => void) =>
@@ -454,7 +464,7 @@ export const api = {
   submitPayments: (file: File, onProgress?: (fraction: number) => void) =>
     uploadFile<PaymentSubmitResult>("/inputs/payments/submit", file, onProgress),
 
-  simulateChat: (message: string, context?: { run_id?: string; invoice_number?: string; invoice_total?: string }) =>
+  simulateChat: (message: string, context?: { conversation_id?: string; language?: ChatLanguage; run_id?: string; invoice_number?: string; invoice_total?: string }) =>
     postJson<ChatReply>("/dev/chat/simulate", { message, ...context }),
   simulateUpload: (file: File, onProgress?: (fraction: number) => void) =>
     uploadFile<SimulatedUploadResult>("/dev/chat/simulate/upload", file, onProgress),
