@@ -717,19 +717,49 @@ def save_payment_match(payment, match) -> int:
     return payment_id
 
 
-def save_reminder_draft(payment_id: int, invoice_number: str, message: str) -> int:
+def save_reminder_draft(
+    payment_id: int,
+    invoice_number: str,
+    message: str,
+    payer_name: str | None = None,
+    amount_received=None,
+    amount_due=None,
+    invoice_total=None,
+) -> int:
+    """Draft (or refresh) the reminder for a partial payment.
+
+    Any other reminder still waiting for approval on the same invoice is
+    superseded first, so only one pending reminder exists per invoice.
+    """
     with get_connection() as database_connection:
         with database_connection.cursor() as cursor:
             cursor.execute(
                 """
-                INSERT INTO reminder_drafts (payment_id, invoice_number, message)
-                VALUES (%s, %s, %s)
+                UPDATE reminder_drafts
+                SET status = 'superseded', decided_at = now()
+                WHERE UPPER(invoice_number) = UPPER(%s)
+                  AND status = 'needs_approval'
+                  AND payment_id IS DISTINCT FROM %s
+                """,
+                (invoice_number, payment_id),
+            )
+            cursor.execute(
+                """
+                INSERT INTO reminder_drafts (
+                    payment_id, invoice_number, message, reminder_type,
+                    payer_name, amount_received, amount_due, invoice_total
+                )
+                VALUES (%s, %s, %s, 'partial_payment', %s, %s, %s, %s)
                 ON CONFLICT (payment_id) DO UPDATE SET
                     invoice_number = EXCLUDED.invoice_number,
-                    message = EXCLUDED.message
+                    message = EXCLUDED.message,
+                    payer_name = EXCLUDED.payer_name,
+                    amount_received = EXCLUDED.amount_received,
+                    amount_due = EXCLUDED.amount_due,
+                    invoice_total = EXCLUDED.invoice_total
                 RETURNING id
                 """,
-                (payment_id, invoice_number, message),
+                (payment_id, invoice_number, message, payer_name, amount_received, amount_due, invoice_total),
             )
             reminder_id = cursor.fetchone()[0]
         database_connection.commit()
@@ -737,62 +767,230 @@ def save_reminder_draft(payment_id: int, invoice_number: str, message: str) -> i
     return reminder_id
 
 
-def get_reminder_draft(reminder_id: int) -> dict | None:
-    with get_connection() as database_connection, database_connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT id, payment_id, invoice_number, message, status
-                FROM reminder_drafts
-                WHERE id = %s
-                """,
-                (reminder_id,),
-            )
-            row = cursor.fetchone()
+_REMINDER_COLUMNS = """
+    r.id, r.payment_id, r.invoice_number, r.message, r.status, r.created_at,
+    COALESCE(r.payer_name, p.payer_name), COALESCE(r.amount_received, p.amount, 0),
+    COALESCE(r.amount_due, p.amount_due), COALESCE(r.invoice_total, p.invoice_total),
+    p.utr, r.reminder_type, r.run_id, r.language, r.recipient, r.delivery_channel,
+    r.delivery_status, r.sent_at, r.decided_at
+"""
 
-    if row is None:
-        return None
 
+def _reminder_row(row) -> dict:
     return {
+        "reminder_id": row[0],
         "id": row[0],
         "payment_id": row[1],
         "invoice_number": row[2],
         "message": row[3],
         "status": row[4],
+        "created_at": row[5].isoformat(),
+        "next_action": f"/reminders/{row[0]}/approve",
+        "payer_name": row[6],
+        "amount_received": str(row[7]) if row[7] is not None else "0.00",
+        "amount_due": str(row[8]) if row[8] is not None else None,
+        "invoice_total": str(row[9]) if row[9] is not None else None,
+        "utr": row[10],
+        "reminder_type": row[11],
+        "run_id": row[12],
+        "language": row[13],
+        "recipient": row[14],
+        "delivery_channel": row[15],
+        "delivery_status": row[16],
+        "sent_at": row[17].isoformat() if row[17] else None,
+        "decided_at": row[18].isoformat() if row[18] else None,
     }
+
+
+def get_reminder_draft(reminder_id: int) -> dict | None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT {_REMINDER_COLUMNS}
+            FROM reminder_drafts r
+            LEFT JOIN payments p ON p.id = r.payment_id
+            WHERE r.id = %s
+            """,
+            (reminder_id,),
+        )
+        row = cursor.fetchone()
+    return _reminder_row(row) if row else None
 
 
 def get_pending_reminder_drafts() -> list[dict]:
     with get_connection() as database_connection, database_connection.cursor() as cursor:
-            cursor.execute(
-                """
-                SELECT r.id, r.payment_id, r.invoice_number, r.message, r.status,
-                       r.created_at, p.payer_name, p.amount, p.amount_due,
-                       p.invoice_total, p.utr
-                FROM reminder_drafts r
-                JOIN payments p ON p.id = r.payment_id
-                WHERE r.status = 'needs_approval'
-                ORDER BY r.created_at ASC
-                """
-            )
-            rows = cursor.fetchall()
+        cursor.execute(
+            f"""
+            SELECT {_REMINDER_COLUMNS}
+            FROM reminder_drafts r
+            LEFT JOIN payments p ON p.id = r.payment_id
+            WHERE r.status = 'needs_approval'
+            ORDER BY r.created_at ASC
+            """
+        )
+        rows = cursor.fetchall()
+    return [_reminder_row(row) for row in rows]
 
+
+def get_reminders_for_invoice(invoice_number: str, limit: int = 20) -> list[dict]:
+    """Every reminder for an invoice, newest first (read-only)."""
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT {_REMINDER_COLUMNS}
+            FROM reminder_drafts r
+            LEFT JOIN payments p ON p.id = r.payment_id
+            WHERE UPPER(r.invoice_number) = UPPER(%s)
+            ORDER BY r.created_at DESC
+            LIMIT %s
+            """,
+            (invoice_number, limit),
+        )
+        rows = cursor.fetchall()
+    return [_reminder_row(row) for row in rows]
+
+
+def get_invoice_collection_rows(invoice_number: str) -> list[dict]:
+    """Posted ledger invoices with this number and the payments received against them."""
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT i.id, i.external_ref, i.invoice_number, i.total_amount,
+                   COALESCE(i.raw_json->>'supplier_name', i.raw_json->>'supplier'),
+                   COALESCE((
+                       SELECT SUM(p.amount)
+                       FROM payments p
+                       WHERE UPPER(p.matched_invoice_number) = UPPER(i.invoice_number)
+                         AND p.match_status IN ('matched', 'partial', 'overpaid')
+                   ), 0)
+            FROM invoices i
+            WHERE UPPER(i.invoice_number) = UPPER(%s) AND i.status = 'posted'
+            ORDER BY i.created_at DESC
+            """,
+            (invoice_number,),
+        )
+        rows = cursor.fetchall()
     return [
         {
-            "reminder_id": row[0],
-            "payment_id": row[1],
+            "invoice_id": row[0],
+            "run_id": row[1],
             "invoice_number": row[2],
-            "message": row[3],
-            "status": row[4],
-            "created_at": row[5].isoformat(),
-            "next_action": f"/reminders/{row[0]}/approve",
-            "payer_name": row[6],
-            "amount_received": str(row[7]),
-            "amount_due": str(row[8]) if row[8] is not None else None,
-            "invoice_total": str(row[9]) if row[9] is not None else None,
-            "utr": row[10],
+            "total_amount": row[3],
+            "supplier_name": row[4],
+            "amount_received": row[5],
         }
         for row in rows
     ]
+
+
+class PendingReminderExists(Exception):
+    """Another reminder for the invoice is already waiting for approval."""
+
+
+def create_collection_reminder(
+    run_id: str | None,
+    invoice_number: str,
+    payer_name: str,
+    message: str,
+    invoice_total,
+    amount_received,
+    amount_due,
+    language: str,
+    recipient: str | None,
+) -> int:
+    """Draft a collection reminder and audit it in one transaction.
+
+    The partial unique index allows one pending reminder per invoice; a
+    concurrent duplicate raises PendingReminderExists.
+    """
+    try:
+        with get_connection() as database_connection:
+            with database_connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO reminder_drafts (
+                        payment_id, invoice_number, message, reminder_type, run_id, payer_name,
+                        invoice_total, amount_received, amount_due, language, recipient
+                    )
+                    VALUES (NULL, %s, %s, 'collection', %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING id
+                    """,
+                    (invoice_number, message, run_id, payer_name, invoice_total, amount_received, amount_due, language, recipient),
+                )
+                reminder_id = cursor.fetchone()[0]
+                cursor.execute(
+                    "INSERT INTO audit_events (run_id, event_type, payload) VALUES (%s, %s, %s)",
+                    (
+                        f"reminder-{reminder_id}",
+                        "reminder_drafted",
+                        Json(
+                            {
+                                "actor": "ledgerflow_agent",
+                                "reminder_id": reminder_id,
+                                "invoice_number": invoice_number,
+                                "invoice_run_id": run_id,
+                                "payer_name": payer_name,
+                                "amount_due": str(amount_due),
+                                "amount_received": str(amount_received),
+                            }
+                        ),
+                    ),
+                )
+            database_connection.commit()
+    except psycopg.errors.UniqueViolation as error:
+        raise PendingReminderExists(invoice_number) from error
+    return reminder_id
+
+
+def record_reminder_delivery(
+    reminder_id: int,
+    channel: str,
+    delivered: bool,
+    recipient: str | None,
+    provider_message_id: str | None = None,
+    error: str | None = None,
+) -> None:
+    """Store the outcome of sending an approved reminder, with its audit event."""
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE reminder_drafts
+                SET status = %s, delivery_channel = %s, delivery_status = %s,
+                    recipient = COALESCE(%s, recipient), provider_message_id = %s,
+                    sent_at = CASE WHEN %s THEN now() ELSE sent_at END
+                WHERE id = %s AND status = 'approved'
+                """,
+                (
+                    "sent" if delivered else "delivery_failed",
+                    channel,
+                    "delivered" if delivered else "failed",
+                    recipient,
+                    provider_message_id,
+                    delivered,
+                    reminder_id,
+                ),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Reminder is not approved, or its delivery was already recorded.")
+            cursor.execute(
+                "INSERT INTO audit_events (run_id, event_type, payload) VALUES (%s, %s, %s)",
+                (
+                    f"reminder-{reminder_id}",
+                    "reminder_sent" if delivered else "reminder_delivery_failed",
+                    Json(
+                        {
+                            "actor": "ledgerflow_agent",
+                            "reminder_id": reminder_id,
+                            "channel": channel,
+                            "recipient": recipient,
+                            "provider_message_id": provider_message_id,
+                            "error": error,
+                        }
+                    ),
+                ),
+            )
+        database_connection.commit()
 
 
 def mark_reminder_decided(reminder_id: int, status: str) -> None:
@@ -820,3 +1018,246 @@ def mark_reminder_decided(reminder_id: int, status: str) -> None:
                 ),
             )
         database_connection.commit()
+
+# --- TallyPrime Export ------------------------------------------------------
+
+TALLY_SETTING_FIELDS = (
+    "company_name",
+    "company_gstin",
+    "voucher_type",
+    "purchase_ledger",
+    "cgst_ledger",
+    "sgst_ledger",
+    "igst_ledger",
+    "round_off_ledger",
+)
+
+
+def get_tally_settings() -> dict:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT {', '.join(TALLY_SETTING_FIELDS)}, updated_at FROM tally_settings WHERE id = 1"
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return {name: None for name in TALLY_SETTING_FIELDS} | {"updated_at": None}
+    settings = dict(zip(TALLY_SETTING_FIELDS, row[:-1]))
+    settings["updated_at"] = row[-1].isoformat() if row[-1] else None
+    return settings
+
+
+def _upsert_tally_settings(cursor, values: dict, actor: str, extra: dict | None = None) -> None:
+    cleaned = {name: (str(values.get(name)).strip() or None) if values.get(name) is not None else None for name in TALLY_SETTING_FIELDS}
+    columns = ", ".join(TALLY_SETTING_FIELDS)
+    placeholders = ", ".join(["%s"] * len(TALLY_SETTING_FIELDS))
+    updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in TALLY_SETTING_FIELDS)
+    cursor.execute(
+        f"""
+        INSERT INTO tally_settings (id, {columns}) VALUES (1, {placeholders})
+        ON CONFLICT (id) DO UPDATE SET {updates}, updated_at = now()
+        """,
+        [cleaned[name] for name in TALLY_SETTING_FIELDS],
+    )
+    payload = {"actor": actor, "fields": [name for name, value in cleaned.items() if value]} | (extra or {})
+    cursor.execute(
+        "INSERT INTO audit_events (run_id, event_type, payload) VALUES (%s, %s, %s)",
+        ("tally-settings", "tally_settings_updated", Json(payload)),
+    )
+
+
+def save_tally_settings(values: dict, actor: str = "dashboard_operator") -> dict:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            _upsert_tally_settings(cursor, values, actor)
+        database_connection.commit()
+    return get_tally_settings()
+
+
+def save_tally_setup(values: dict, suppliers: list[dict], actor: str, conversation_id: str) -> dict:
+    """Save a confirmed chat setup: company mapping and supplier ledgers in one transaction.
+
+    Supplier rows keep any purchase-ledger override set in the dashboard.
+    """
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            for supplier in suppliers:
+                cursor.execute(
+                    """
+                    INSERT INTO tally_supplier_ledgers (supplier_key, supplier_name, supplier_ledger)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (supplier_key) DO UPDATE SET
+                        supplier_name = EXCLUDED.supplier_name,
+                        supplier_ledger = EXCLUDED.supplier_ledger,
+                        updated_at = now()
+                    """,
+                    (supplier["supplier_key"], supplier["supplier_name"], supplier["supplier_ledger"]),
+                )
+            _upsert_tally_settings(
+                cursor,
+                values,
+                actor,
+                {"channel": "chat", "conversation_id": conversation_id, "suppliers": [item["supplier_name"] for item in suppliers]},
+            )
+            cursor.execute("DELETE FROM tally_setup_sessions WHERE conversation_id = %s", (conversation_id,))
+        database_connection.commit()
+    return get_tally_settings()
+
+
+TALLY_SETUP_TIMEOUT_MINUTES = 30
+
+
+def get_tally_setup_session(conversation_id: str) -> dict | None:
+    """The in-progress chat setup, or None if there is none or it went idle for 30 minutes."""
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT state FROM tally_setup_sessions
+            WHERE conversation_id = %s AND updated_at > now() - make_interval(mins => %s)
+            """,
+            (conversation_id, TALLY_SETUP_TIMEOUT_MINUTES),
+        )
+        row = cursor.fetchone()
+    return row[0] if row else None
+
+
+def save_tally_setup_session(conversation_id: str, state: dict) -> None:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO tally_setup_sessions (conversation_id, state) VALUES (%s, %s)
+                ON CONFLICT (conversation_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()
+                """,
+                (conversation_id, Json(state)),
+            )
+        database_connection.commit()
+
+
+def delete_tally_setup_session(conversation_id: str) -> None:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute("DELETE FROM tally_setup_sessions WHERE conversation_id = %s", (conversation_id,))
+        database_connection.commit()
+
+
+def list_tally_supplier_ledgers() -> list[dict]:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT supplier_key, supplier_name, supplier_ledger, purchase_ledger, updated_at FROM tally_supplier_ledgers ORDER BY supplier_name"
+        )
+        rows = cursor.fetchall()
+    return [
+        {"supplier_key": row[0], "supplier_name": row[1], "supplier_ledger": row[2], "purchase_ledger": row[3], "updated_at": row[4].isoformat()}
+        for row in rows
+    ]
+
+
+def get_tally_supplier_ledger(supplier_key: str) -> dict | None:
+    return next((item for item in list_tally_supplier_ledgers() if item["supplier_key"] == supplier_key), None)
+
+
+def save_tally_supplier_ledger(supplier_key: str, supplier_name: str, supplier_ledger: str, purchase_ledger: str | None) -> None:
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO tally_supplier_ledgers (supplier_key, supplier_name, supplier_ledger, purchase_ledger)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (supplier_key) DO UPDATE SET
+                    supplier_name = EXCLUDED.supplier_name,
+                    supplier_ledger = EXCLUDED.supplier_ledger,
+                    purchase_ledger = EXCLUDED.purchase_ledger,
+                    updated_at = now()
+                """,
+                (supplier_key, supplier_name, supplier_ledger, purchase_ledger),
+            )
+        database_connection.commit()
+
+
+def _tally_export_row(row, include_content: bool = False) -> dict:
+    record = {
+        "export_id": row[0],
+        "run_id": row[1],
+        "invoice_number": row[2],
+        "format": row[3],
+        "file_name": row[4],
+        "mime_type": row[5],
+        "size_bytes": row[6],
+        "sha256": row[7],
+        "summary": row[8] or {},
+        "created_by": row[9],
+        "created_at": row[10].isoformat(),
+        "download_url": f"/tally-exports/{row[0]}/download",
+    }
+    if include_content:
+        record["content"] = row[11]
+    return record
+
+
+_TALLY_EXPORT_COLUMNS = "id, run_id, invoice_number, format, file_name, mime_type, size_bytes, sha256, summary, created_by, created_at"
+
+
+def create_tally_export(run_id: str, export) -> dict:
+    """Store a generated file and its audit event in one transaction."""
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                INSERT INTO tally_exports (run_id, invoice_number, format, file_name, mime_type, content, size_bytes, sha256, summary)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING {_TALLY_EXPORT_COLUMNS}
+                """,
+                (
+                    run_id,
+                    export.summary["invoice_number"],
+                    export.format,
+                    export.file_name,
+                    export.mime_type,
+                    export.content,
+                    export.size_bytes,
+                    export.sha256,
+                    Json(export.summary),
+                ),
+            )
+            row = cursor.fetchone()
+            cursor.execute(
+                "INSERT INTO audit_events (run_id, event_type, payload) VALUES (%s, %s, %s)",
+                (
+                    run_id,
+                    "tally_export_created",
+                    Json(
+                        {
+                            "actor": "dashboard_operator",
+                            "export_id": row[0],
+                            "format": export.format,
+                            "file_name": export.file_name,
+                            "sha256": export.sha256,
+                            "defaults_used": export.summary.get("defaults_used", []),
+                        }
+                    ),
+                ),
+            )
+        database_connection.commit()
+    return _tally_export_row(row)
+
+
+def get_tally_export(export_id: int, include_content: bool = False) -> dict | None:
+    columns = _TALLY_EXPORT_COLUMNS + (", content" if include_content else "")
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(f"SELECT {columns} FROM tally_exports WHERE id = %s", (export_id,))
+        row = cursor.fetchone()
+    return _tally_export_row(row, include_content) if row else None
+
+
+def list_tally_exports(run_id: str | None = None, limit: int = 100) -> list[dict]:
+    query = f"SELECT {_TALLY_EXPORT_COLUMNS} FROM tally_exports"
+    parameters: list = []
+    if run_id is not None:
+        query += " WHERE run_id = %s"
+        parameters.append(run_id)
+    query += " ORDER BY created_at DESC LIMIT %s"
+    parameters.append(limit)
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(query, parameters)
+        rows = cursor.fetchall()
+    return [_tally_export_row(row) for row in rows]

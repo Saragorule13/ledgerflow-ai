@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { AppShell } from "../components/shell/AppShell";
 import { ToastProvider } from "../components/ui/Toast";
@@ -13,6 +14,8 @@ import { PreviewProvider } from "../lib/previews";
  * session, and previews persist while the user moves between pages.
  */
 export function Providers({ children }: { children: ReactNode }) {
+  // The public landing page has no sidebar and makes no backend calls.
+  if (usePathname() === "/welcome") return <>{children}</>;
   return (
     <ToastProvider>
       <DataProvider>

@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 ChatIntent = Literal[
+    "payment_reminder",
     "unmatched_payments",
     "payment_status",
     "explain_invoice",
@@ -31,6 +32,9 @@ RULE_LABELS = {
 
 def detect_chat_intent(normalized: str) -> ChatIntent | None:
     """Map a casefolded message to a data-backed intent, if any."""
+    # Checked first: "send a payment reminder" must not read as a status question.
+    if any(word in normalized for word in ("remind", "yaad dila", "follow up", "follow-up", "chase", "tagada")):
+        return "payment_reminder"
     if "unmatched" in normalized or "match nahi" in normalized or "not matched" in normalized:
         return "unmatched_payments"
     if any(
@@ -321,3 +325,47 @@ def answer_today_activity(
         "by_status": counts,
         "payments": len(recent_payments),
     }
+
+
+def answer_collection_reminder(result: dict, language: str) -> tuple[str, dict]:
+    """Reply for a reminder request, from prepare_collection_reminder's result."""
+    from infer.rules.collection_reminders import format_rupees
+
+    status = result.get("status")
+    number = result.get("invoice_number", "this invoice")
+    payer = result.get("payer_name", "the customer")
+    due = format_rupees(Decimal(result.get("amount_due") or 0))
+    received = format_rupees(Decimal(result.get("amount_received") or 0))
+    total = format_rupees(Decimal(result.get("invoice_total") or 0))
+
+    if status in {"draft_created", "existing_draft"}:
+        reply = _pick(
+            language,
+            f"I can prepare a reminder for {payer} for {due} against invoice {number}. Shall I send it?",
+            f"Main {payer} ko invoice {number} ke {due} ka reminder bhej sakta hoon. Bhej doon?",
+            f"मैं {payer} को इनवॉइस {number} के {due} का रिमाइंडर भेज सकता हूँ। भेज दूँ?",
+        )
+        if Decimal(result.get("amount_received") or 0) > 0:
+            reply += _pick(
+                language,
+                f"\n{received} of {total} has been received so far.",
+                f"\nAb tak {total} mein se {received} mil chuka hai.",
+                f"\nअब तक {total} में से {received} मिल चुके हैं।",
+            )
+        if status == "existing_draft":
+            reply += _pick(language, "\nThis reminder was already drafted; I haven't created a second one.", "\nYe reminder pehle se draft hai; doosra nahi banaya.", "\nयह रिमाइंडर पहले से तैयार है; दूसरा नहीं बनाया।")
+    elif status == "paid":
+        reply = _pick(language, f"{number} is fully paid ({total}), so no reminder is needed.", f"{number} ka poora payment aa gaya hai ({total}), reminder ki zaroorat nahi.", f"{number} का पूरा भुगतान हो गया है ({total}), रिमाइंडर की ज़रूरत नहीं।")
+    elif status == "overpaid":
+        reply = _pick(language, f"{number} has been paid more than its total ({received} against {total}). It needs reconciliation, not a reminder.", f"{number} ke liye total se zyada payment aaya hai ({total} ke against {received}). Reminder nahi, reconcile karna hoga.", f"{number} के लिए कुल से ज़्यादा भुगतान आया है ({total} के मुकाबले {received})। रिमाइंडर नहीं, मिलान करना होगा।")
+    elif status == "recently_sent":
+        reply = _pick(language, f"A reminder for {due} on {number} was already sent to {payer} in the last 24 hours. I won't send a duplicate.", f"{payer} ko {number} ke {due} ka reminder pichhle 24 ghante mein bheja ja chuka hai. Duplicate nahi bhejunga.", f"{payer} को {number} के {due} का रिमाइंडर पिछले 24 घंटों में भेजा जा चुका है। दोबारा नहीं भेजूँगा।")
+    elif status == "not_posted":
+        reply = _pick(language, f"{number} hasn't been approved yet. Approve it first, then I can prepare a reminder.", f"{number} abhi approve nahi hua. Pehle approve karo, phir reminder bana sakta hoon.", f"{number} अभी स्वीकृत नहीं है। पहले स्वीकृत करें, फिर रिमाइंडर बना सकता हूँ।")
+    elif status == "ambiguous":
+        reply = _pick(language, f"More than one supplier has an invoice numbered {number}. Which one do you mean?", f"{number} number ke invoice ek se zyada suppliers ke hain. Kaunsa?", f"{number} नंबर के इनवॉइस एक से ज़्यादा सप्लायर के हैं। कौन सा?")
+    elif status == "no_invoice":
+        reply = _pick(language, "Which invoice should I send a reminder for? Send the invoice number, e.g. INV-1042.", "Kis invoice ka reminder bhejun? Invoice number bhejo, jaise INV-1042.", "किस इनवॉइस का रिमाइंडर भेजूँ? इनवॉइस नंबर भेजें, जैसे INV-1042।")
+    else:
+        reply = _pick(language, f"I couldn't find an approved invoice numbered {number}.", f"{number} number ka koi approved invoice nahi mila.", f"{number} नंबर का कोई स्वीकृत इनवॉइस नहीं मिला।")
+    return reply, result

@@ -15,7 +15,7 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from langgraph.types import Command
 from starlette.concurrency import run_in_threadpool
 
@@ -57,6 +57,7 @@ from infer.adapters.whatsapp_outbound import (
 )
 from infer.adapters.whatsapp_routing import route_inbound_message
 from infer.chat_intents import (
+    answer_collection_reminder,
     answer_explain_invoice,
     answer_payment_status,
     answer_today_activity,
@@ -71,11 +72,6 @@ from infer.database import (
     delete_whatsapp_onboarding,
     get_approval_run,
     get_approval_run_detail,
-    list_approval_runs,
-    list_audit_events,
-    list_payments,
-    list_posted_invoices,
-    override_held_approval_run,
     get_existing_invoice_keys,
     get_open_invoices,
     get_party_languages,
@@ -83,27 +79,45 @@ from infer.database import (
     get_pending_approval_runs,
     get_pending_reminder_drafts,
     get_reminder_draft,
+    get_reminders_for_invoice,
+    get_tally_export,
+    get_tally_settings,
     get_whatsapp_contact,
     get_whatsapp_contacts,
     get_whatsapp_messages,
     get_whatsapp_onboarding,
+    list_approval_runs,
+    list_audit_events,
+    list_payments,
+    list_posted_invoices,
+    list_tally_exports,
+    list_tally_supplier_ledgers,
     mark_approval_run_rejected,
     mark_reminder_decided,
+    override_held_approval_run,
     save_approval_run,
     save_payment_match,
     save_reminder_draft,
+    save_tally_settings,
+    save_tally_supplier_ledger,
     save_whatsapp_contact,
     save_whatsapp_message,
     save_whatsapp_onboarding,
     update_whatsapp_message,
 )
 from infer.graph.runtime import graph_lifespan
+from infer.reminders import (
+    deliver_reminder,
+    prepare_collection_reminder,
+    resolve_invoice_number,
+)
 from infer.rules.confidence_rules import (
     validate_extraction_confidence,
 )
 from infer.rules.duplicate_rules import ExistingInvoice, validate_duplicate_invoice
 from infer.rules.evidence_rules import validate_document_evidence
 from infer.rules.gst_rules import (
+    GSTIN_PATTERN,
     validate_blocked_categories,
     validate_gstin_format,
     validate_mock_gstr_2b,
@@ -112,11 +126,25 @@ from infer.rules.hsn_matching import validate_hsn_predictions
 from infer.rules.hsn_rules import validate_invoice_hsn
 from infer.rules.invoice_rules import validate_invoice_totals
 from infer.rules.party_matching import match_party
-from infer.rules.payment_matching import OpenInvoice, match_payments, referenced_invoice_numbers
+from infer.rules.payment_matching import (
+    OpenInvoice,
+    match_payments,
+    referenced_invoice_numbers,
+)
 from infer.rules.payment_reminders import build_payment_reminder
 from infer.rules.reply_rules import detect_reply_language
 from infer.schemas.inbound import InboundMessage
 from infer.schemas.invoice import NormalizedInput
+from infer.tally.mapping import DEFAULTS as TALLY_DEFAULTS
+from infer.tally.mapping import supplier_key as tally_supplier_key
+from infer.tally.service import FORMATS as TALLY_FORMATS
+from infer.tally.service import ExportBlocked as TallyExportBlocked
+from infer.tally.service import ExportNotFound as TallyExportNotFound
+from infer.tally.service import create_export as create_tally
+from infer.tally.service import preview_export as preview_tally
+from infer.tally.setup_chat import is_setup_request as is_tally_setup_request
+from infer.tally.setup_chat import t as tally_setup_text
+from infer.tally.setup_service import handle_tally_setup_text
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -196,6 +224,17 @@ def safe_send_whatsapp_text(
         return {"status": "failed", "error": str(error)}
 
 
+def _phone_digits(sender_id: str) -> str:
+    return "".join(character for character in sender_id if character.isdigit())
+
+
+def is_whatsapp_admin(sender_id: str) -> bool:
+    """Owner numbers from WHATSAPP_ADMIN_NUMBERS; compared on digits so +91 and whatsapp: prefixes match."""
+    admins = {_phone_digits(number) for number in settings.whatsapp_admin_numbers.split(",")}
+    admins.discard("")
+    return _phone_digits(sender_id) in admins
+
+
 def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
     text = (message.text or "").strip()
     normalized = text.casefold()
@@ -209,7 +248,16 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
             if approval.get("sender_id") in {None, message.sender_id}
         ]
 
-        if normalized.startswith("join "):
+        setup = (
+            handle_tally_setup_text(f"whatsapp:{_phone_digits(message.sender_id)}", text, f"whatsapp:{message.sender_id}")
+            if is_whatsapp_admin(message.sender_id)
+            else None
+        )
+        if setup is not None:
+            reply = setup["reply"]
+        elif is_tally_setup_request(text):
+            reply = tally_setup_text(detect_reply_language(text), "owner_only")
+        elif normalized.startswith("join "):
             reply = (
                 f"You're connected, {contact.get('party_name') or 'there'}! "
                 "Send START, then send an invoice image or PDF."
@@ -230,6 +278,7 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                 "• PENDING — list invoices waiting for approval\n"
                 "• STATUS — show your review queue\n"
                 "• RESET — restart vendor onboarding"
+                + ("\n• SET UP TALLY — enter your TallyPrime company and ledger names" if is_whatsapp_admin(message.sender_id) else "")
             )
         elif normalized in {"pending", "status", "my invoices", "review queue"}:
             if not pending:
@@ -633,6 +682,13 @@ def simulate_dashboard_chat(payload: dict) -> dict:
 
     normalized = text.casefold()
     language = detect_reply_language(text)
+    # TallyPrime setup runs first: while it is in progress, every reply
+    # (SKIP, CANCEL, a ledger name) is an answer to its current question.
+    conversation_id = "simulator:" + str(payload.get("conversation_id") or "default")[:64]
+    language_hint = str(payload.get("language") or "") or None
+    setup = handle_tally_setup_text(conversation_id, text, "chat_operator", language_hint)
+    if setup is not None:
+        return {"user_message": text, "reply": setup["reply"], "language": setup["language"], "intent": setup["intent"], "data": setup["data"]}
     pending = get_pending_approval_runs()
     if normalized in {"hi", "hello", "hey", "namaste"}:
         reply = "Hi! I can process invoices, check pending approvals, and track payments. Try PENDING or send an invoice."
@@ -692,6 +748,13 @@ def simulate_dashboard_chat(payload: dict) -> dict:
 
 def answer_chat_intent(intent: str, payload: dict, language: str) -> tuple[str, dict]:
     """Answer simulator questions from database rows instead of model output."""
+    if intent == "payment_reminder":
+        invoice_number = resolve_invoice_number(str(payload.get("message", "")), payload)
+        result = prepare_collection_reminder(
+            invoice_number,
+            translator=translate_text if enrichments_enabled() else None,
+        )
+        return answer_collection_reminder(result, language)
     if intent == "unmatched_payments":
         return answer_unmatched_payments(list_payments(), language)
     if intent == "payment_status":
@@ -1334,6 +1397,10 @@ def process_payment_upload(content: bytes) -> dict:
                 payment_id=payment_id,
                 invoice_number=match.invoice_number,
                 message=reminder,
+                payer_name=payment.payer_name,
+                amount_received=match.amount_received,
+                amount_due=match.amount_due,
+                invoice_total=match.invoice_total,
             )
 
         if reminder_id is not None:
@@ -1365,6 +1432,23 @@ def process_payment_upload(content: bytes) -> dict:
     return {"payments": results}
 
 
+@app.post("/reminders/collection")
+def draft_collection_reminder(payload: dict) -> dict:
+    """Draft a payment reminder for an approved invoice. Sends nothing until approved."""
+    invoice_number = resolve_invoice_number(str(payload.get("invoice_number") or ""), payload)
+    result = prepare_collection_reminder(
+        invoice_number,
+        translator=translate_text if enrichments_enabled() else None,
+    )
+    reply, _ = answer_collection_reminder(result, str(payload.get("language") or "english"))
+    return result | {"reply": reply}
+
+
+@app.get("/invoices/{invoice_number}/reminders")
+def list_invoice_reminders(invoice_number: str) -> dict:
+    return {"reminders": get_reminders_for_invoice(invoice_number)}
+
+
 @app.post("/reminders/{reminder_id}/approve")
 def approve_reminder(reminder_id: int) -> dict:
     reminder = get_reminder_draft(reminder_id)
@@ -1377,15 +1461,21 @@ def approve_reminder(reminder_id: int) -> dict:
         )
 
     try:
-        app.state.invoice_graph.invoke(
-            Command(resume={"approved": True}),
-            {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
-        )
+        # Partial-payment reminders pause in the LangGraph workflow; collection
+        # reminders are drafted in chat and have no graph thread.
+        if reminder["reminder_type"] != "collection":
+            app.state.invoice_graph.invoke(
+                Command(resume={"approved": True}),
+                {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
+            )
+        # The conditional update succeeds once, so a double click cannot send twice.
         mark_reminder_decided(reminder_id, "approved")
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
-    return {**reminder, "status": "approved"}
+    # Send only now, after the approval is recorded.
+    delivery = deliver_reminder(reminder, settings.whatsapp_send_enabled, send_whatsapp_text)
+    return {**reminder, "status": delivery["status"], "delivery": delivery}
 
 
 @app.post("/reminders/{reminder_id}/reject")
@@ -1400,10 +1490,11 @@ def reject_reminder(reminder_id: int) -> dict:
         )
 
     try:
-        app.state.invoice_graph.invoke(
-            Command(resume={"approved": False}),
-            {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
-        )
+        if reminder["reminder_type"] != "collection":
+            app.state.invoice_graph.invoke(
+                Command(resume={"approved": False}),
+                {"configurable": {"thread_id": f"reminder-{reminder_id}"}},
+            )
         mark_reminder_decided(reminder_id, "rejected")
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
@@ -1488,3 +1579,98 @@ def list_recorded_payments(limit: int = Query(default=200, ge=1, le=500)) -> dic
 @app.get("/audit-events")
 def list_audit_trail(limit: int = Query(default=300, ge=1, le=1000)) -> dict:
     return {"events": list_audit_events(limit=limit)}
+
+
+# --- TallyPrime Export ------------------------------------------------------
+# Exports exist only for invoices a person approved; see tally/eligibility.py.
+
+
+def _export_format(value: str) -> str:
+    export_format = (value or "xml").lower()
+    if export_format not in TALLY_FORMATS:
+        raise HTTPException(status_code=400, detail="format must be 'xml' or 'json'")
+    return export_format
+
+
+@app.get("/tally/settings")
+def get_tally_mapping() -> dict:
+    return {
+        "settings": get_tally_settings(),
+        "defaults": TALLY_DEFAULTS,
+        "suppliers": list_tally_supplier_ledgers(),
+    }
+
+
+@app.put("/tally/settings")
+def update_tally_mapping(payload: dict) -> dict:
+    gstin = str(payload.get("company_gstin") or "").strip().upper()
+    if gstin and not GSTIN_PATTERN.fullmatch(gstin):
+        raise HTTPException(status_code=400, detail="Company GSTIN is not a valid 15-character GSTIN.")
+    payload = {**payload, "company_gstin": gstin or None}
+    for field_name in ("cgst_ledger", "sgst_ledger", "igst_ledger"):
+        if payload.get(field_name) is not None and not str(payload.get(field_name)).strip():
+            payload[field_name] = None
+    return {"settings": save_tally_settings(payload), "defaults": TALLY_DEFAULTS}
+
+
+@app.put("/tally/suppliers")
+def update_tally_supplier(payload: dict) -> dict:
+    supplier_name = str(payload.get("supplier_name") or "").strip()
+    supplier_ledger = str(payload.get("supplier_ledger") or "").strip()
+    if not supplier_name or not supplier_ledger:
+        raise HTTPException(status_code=400, detail="supplier_name and supplier_ledger are required.")
+    purchase_ledger = str(payload.get("purchase_ledger") or "").strip() or None
+    save_tally_supplier_ledger(tally_supplier_key(supplier_name), supplier_name, supplier_ledger, purchase_ledger)
+    return {"suppliers": list_tally_supplier_ledgers()}
+
+
+@app.get("/runs/{run_id}/tally-export")
+def preview_tally_export(run_id: str, export_format: str = Query(default="xml", alias="format")) -> dict:
+    """Check eligibility and preview the voucher. Stores nothing."""
+    try:
+        return preview_tally(run_id, _export_format(export_format)) | {"exports": list_tally_exports(run_id)}
+    except TallyExportNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown run: {run_id}") from error
+
+
+@app.post("/runs/{run_id}/tally-export")
+def create_tally_export_file(run_id: str, payload: dict | None = None) -> dict:
+    """Export approved invoice to TallyPrime: validate, generate, and store the file."""
+    export_format = _export_format((payload or {}).get("format", "xml"))
+    try:
+        return create_tally(run_id, export_format)
+    except TallyExportNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown run: {run_id}") from error
+    except TallyExportBlocked as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "This invoice cannot be exported to TallyPrime yet.", **error.eligibility.as_dict()},
+        ) from error
+
+
+@app.get("/tally-exports")
+def list_all_tally_exports(limit: int = Query(default=100, ge=1, le=500)) -> dict:
+    return {"exports": list_tally_exports(limit=limit)}
+
+
+@app.get("/tally-exports/{export_id}")
+def get_tally_export_details(export_id: int) -> dict:
+    record = get_tally_export(export_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Unknown export")
+    return record
+
+
+@app.get("/tally-exports/{export_id}/download")
+def download_tally_export(export_id: int) -> Response:
+    record = get_tally_export(export_id, include_content=True)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Unknown export")
+    return Response(
+        content=record["content"].encode("utf-8"),
+        media_type=f"{record['mime_type']}; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{record["file_name"]}"',
+            "X-Content-SHA256": record["sha256"],
+        },
+    )

@@ -27,8 +27,8 @@ The need is not another accounting app. It is an agent that works inside WhatsAp
 |---|---|
 | **Workflow** — whose job is this, and how is it done today? | The owner or a part-time accountant of a small trading business. Today they retype bills from WhatsApp into Tally or Excel, check GSTINs by hand, match UPI credits to invoices by eye, and send payment reminders from memory. |
 | **Input** — what comes in, and in what form? | Invoice **photos** and **PDFs**, **voice notes** in English, Hindi, or Hinglish, **UPI/bank CSV** statements, and free-text **WhatsApp messages** such as *"Iska payment pending hai kya?"* |
-| **Action** — what does the agent produce or change? | A typed invoice record with line items, ten validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger**. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. It replies to the vendor on WhatsApp. |
-| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, and reminder decision is written to an **audit trail**. AI-written replies are rejected if they contain a number that is not in the verified facts. 109 automated tests cover the rules and the SIE adapters. |
+| **Action** — what does the agent produce or change? | A typed invoice record with line items, ten validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger** and can deliver a **TallyPrime purchase voucher file** straight into the chat. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. It replies to the vendor on WhatsApp. |
+| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, and reminder decision is written to an **audit trail**. AI-written replies are rejected if they contain a number that is not in the verified facts. 190 automated tests cover the rules, the SIE adapters, the TallyPrime export gate and chat setup, and the collection reminder workflow. |
 
 ## How SIE is used
 
@@ -50,6 +50,16 @@ LedgerFlow uses one SIE API key for every model, from document understanding to 
 
 **Built to survive the real world.** All SIE calls go through [`sie_client.py`](src/infer/adapters/sie_client.py): one shared client, explicit timeouts, and SDK errors converted into errors the API handles. Extraction is the only required model. Every other capability is optional: if SIE is slow or unavailable, that step is skipped and the rule falls back to local logic, so a cold model can never block an invoice. Any model can be swapped with `SIE_MODEL_<CAPABILITY>`.
 
+## TallyPrime Export
+
+After an invoice is approved, ask in the chat *"Export to TallyPrime"* or press **Export approved invoice to TallyPrime**. LedgerFlow builds a purchase voucher, stores it, and sends it into the conversation as a downloadable document. The accountant imports it with **Alt+O → Import → Transactions**.
+
+- **Formats:** XML for every TallyPrime release ([official sample structure](https://help.tallysolutions.com/sample-xml/)). Native JSON for TallyPrime 7.0+ ([JSON import](https://help.tallysolutions.com/import-data-from-xml-or-json/)), marked experimental.
+- **Voucher:** an accounting invoice of type Purchase. The supplier is credited with the total; the purchase ledger and the input CGST + SGST (same state) or IGST (other state) ledgers are debited. A round-off of up to ₹1 is allowed. Entries always balance. Line items with HSN, quantity, rate, and GST go in the narration, along with the LedgerFlow run ID and the supplier invoice number.
+- **Ledger mapping:** set under **Settings → TallyPrime**: company name and GSTIN, plus purchase, CGST, SGST, IGST, and round-off ledgers, with optional per-supplier ledger names. Unset values use defaults that are labelled as defaults on every export. Company GSTIN is required, because it decides how tax is split.
+- **Setup in the chat:** owners who never open the dashboard can reply *"Set up Tally"*. LedgerFlow asks the same nine questions one at a time (company, GSTIN, voucher type, the five ledgers, and supplier ledger names as `Supplier = Ledger`). SKIP keeps the value shown, CLEAR removes it, and CANCEL stops. The questions come in English, Hinglish, or Hindi: the language of the request, else the language the chat is already using, and replying ENGLISH, HINGLISH, or HINDI switches mid-way. Hinglish and Hindi command words work too (chhodo / छोड़ें, hatao / हटाएं, radd karo / रद्द, haan / हाँ); ledger names stay exactly as typed. The GSTIN is checked for format and state code. Answers are kept as a draft for 30 minutes and saved only when the owner replies SAVE to the summary, or a number to change one answer first. The save is recorded in the audit trail with the chat as its channel. On live WhatsApp only the numbers in `WHATSAPP_ADMIN_NUMBERS` can do this, so vendors can't change the ledger mapping.
+- **Never exported:** invoices that are unapproved, rejected, held without a recorded override, duplicates, missing supplier, invoice number, total, or date, or failing the totals, GSTIN, or currency checks. These are re-checked at export time. Every export is written to the audit trail with its file hash.
+
 ## Architecture
 
 <img width="773" height="417" alt="LedgerFlow architecture" src="https://github.com/user-attachments/assets/e3b5c931-0e0d-4095-bf8b-9800a9554647" />
@@ -67,6 +77,10 @@ WhatsApp / simulator / dashboard upload
 
 Payment CSV → parse → match (regex + GLiNER2 references + bge-m3 payer similarity)
   → partial / overpaid / unmatched → reminder draft (template or MADLAD) → approval
+
+"Send payment reminder" in chat → resolve invoice (chat context or number)
+  → outstanding = total − received (paid invoices get no reminder)
+  → one pending draft per invoice → approval card → send → audit trail
 ```
 
 ### Tech stack
@@ -80,7 +94,7 @@ Payment CSV → parse → match (regex + GLiNER2 references + bge-m3 payer simil
 | Documents and audio | PyMuPDF (PDF rendering), ffmpeg (voice notes) |
 | Messaging | Meta WhatsApp Cloud API and Twilio WhatsApp webhooks, with signature checks |
 | Frontend | Next.js 15, React 19, TypeScript; no UI libraries |
-| Testing | pytest (109 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
+| Testing | pytest (190 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
 
 ## Demo
 
@@ -92,6 +106,16 @@ The demo runs inside the **LedgerFlow WhatsApp Simulator** in the dashboard, whi
 4. Send a part-payment CSV, or use **Simulate UPI payment**. LedgerFlow shows the remaining balance.
 5. Ask *"Iska payment pending hai kya?"*. The answer comes in Hinglish, built from database rows.
 6. Approve the reminder. Open the Audit Trail to see every decision with its reason.
+
+**Collection reminders without a payment.** After an invoice is posted, type *"Send payment reminder"* (or *"Send payment reminder for INV-1205001"*). LedgerFlow works out the outstanding amount from the database: the full total if nothing was received, the total minus receipts after a part payment, and no reminder if the invoice is paid. It replies:
+
+> I can prepare a reminder for Sharma Traders & Co. for ₹11,800 against invoice INV-1205001. Shall I send it?
+
+with **Approve reminder** and **Cancel** buttons (replying "yes" or "no" also works). On approval:
+
+> Reminder approved for Sharma Traders & Co. The ₹11,800 payment reminder has been sent.
+
+The draft, the approval, and the delivery are each written to the audit trail. Only one pending reminder can exist per invoice, a repeat request reuses it, and a reminder for the same amount sent in the last 24 hours is not drafted again. Delivery goes through WhatsApp only when `WHATSAPP_SEND_ENABLED` is on and the payer is a known WhatsApp contact; otherwise the reminder is delivered to the WhatsApp Simulator and the audit trail records the channel as `simulator`. Pending collection reminders also appear in the Approval Queue.
 
 Held invoices show exactly which rule failed. They can be rejected, or overridden with a reason that is redacted and recorded.
 
@@ -136,7 +160,7 @@ cd frontend; npm install; npm run dev
 ## Verification
 
 ```powershell
-$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 109 tests
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 190 tests
 cd frontend; npm run lint; npm run build                            # types and production build
 ```
 
@@ -149,8 +173,11 @@ The tests replace SIE with fake clients, so they run offline. They cover upload 
 | `POST /inputs/invoice/submit` | Upload an invoice image or PDF; returns the extracted candidate, rule results, and approval status |
 | `POST /inputs/payments/submit` | Upload a payment CSV; returns matches and reminder drafts |
 | `POST /runs/{id}/approve` · `/reject` · `/override` | Decide on an invoice; override needs a reason |
-| `POST /reminders/{id}/approve` · `/reject` | Decide on a payment reminder |
+| `POST /reminders/{id}/approve` · `/reject` | Decide on a payment reminder; collection reminders are delivered on approval |
+| `POST /reminders/collection`, `GET /invoices/{number}/reminders` | Draft a collection reminder for a posted invoice; list an invoice's reminders |
 | `GET /runs`, `/runs/{id}`, `/invoices`, `/payments`, `/audit-events` | Data for the dashboard |
+| `GET` / `POST /runs/{id}/tally-export` | Check eligibility and preview, or generate and store a TallyPrime voucher |
+| `GET /tally-exports/{id}/download`, `GET` / `PUT /tally/settings` | Download an export file; read or set the ledger mapping |
 | `POST /dev/chat/simulate`, `/dev/chat/simulate/upload` | WhatsApp Simulator |
 | `POST /webhook/whatsapp`, `/webhook/twilio/whatsapp` | Live WhatsApp providers |
 

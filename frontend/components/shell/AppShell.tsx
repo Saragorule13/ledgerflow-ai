@@ -309,7 +309,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </a>
       <aside className={`sidebar ${mobileOpen ? "open" : ""}`} aria-label="Primary">
         <div className="sidebar-brand">
-          <span className="brand-mark" aria-hidden="true">L</span>
+          <span className="brand-mark" aria-hidden="true"><Icon name="check" size={16} strokeWidth={2.6} /></span>
           <span className="brand-name">LedgerFlow</span>
           <button type="button" className="icon-btn sidebar-collapse" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={() => setCollapsed(!collapsed)}>
             <Icon name={collapsed ? "chevronRight" : "chevronLeft"} size={16} />

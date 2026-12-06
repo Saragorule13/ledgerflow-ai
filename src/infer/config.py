@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     whatsapp_auto_process: bool = False
     whatsapp_send_enabled: bool = False
     whatsapp_provider: str = "meta"
+    # Comma-separated owner numbers allowed to change TallyPrime settings over
+    # WhatsApp. Empty means nobody can; vendors must never edit the ledger mapping.
+    whatsapp_admin_numbers: str = ""
     twilio_account_sid: str | None = None
     twilio_auth_token: str | None = None
     twilio_whatsapp_from: str | None = None

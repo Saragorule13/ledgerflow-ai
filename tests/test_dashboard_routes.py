@@ -71,6 +71,7 @@ def test_list_runs_rejects_unknown_status():
 
 def test_simulator_answers_payment_status_from_records(monkeypatch):
     monkeypatch.setattr(api.settings, "app_env", "local")
+    monkeypatch.setattr(api, "handle_tally_setup_text", lambda conversation_id, text, actor, language_hint=None: None)
     monkeypatch.setattr(api, "get_pending_approval_runs", lambda: [])
     monkeypatch.setattr(api, "get_pending_reminder_drafts", lambda: [])
     monkeypatch.setattr(api, "list_posted_invoices", lambda: [])

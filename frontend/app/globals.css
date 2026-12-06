@@ -4,19 +4,19 @@
    ========================================================================== */
 
 :root {
-  --bg: #f4f6fb;
+  --bg: #f7f7f4;
   --surface: #ffffff;
-  --surface-2: #f8fafc;
-  --border: #e4e9f1;
-  --border-strong: #d3dbe7;
-  --text: #0f1b2d;
-  --text-2: #46546a;
-  --text-3: #6f7c90;
+  --surface-2: #fafaf8;
+  --border: #e6e7e2;
+  --border-strong: #d5d7d1;
+  --text: #0b1f33;
+  --text-2: #44566a;
+  --text-3: #697785;
 
-  --primary: #2457e6;
-  --primary-hover: #1c47c4;
-  --primary-soft: #eaf0ff;
-  --primary-text: #1b44b8;
+  --primary: #0b1f33;
+  --primary-hover: #1c3550;
+  --primary-soft: #eaeef2;
+  --primary-text: #0b1f33;
 
   --success: #13795b;
   --success-soft: #e6f5ee;
@@ -28,7 +28,7 @@
   --info: #22629f;
   --info-soft: #e7f0fa;
   --neutral: #56637a;
-  --neutral-soft: #eef1f6;
+  --neutral-soft: #efefeb;
 
   --wa-green: #00a884;
   --wa-green-dark: #008069;
@@ -42,10 +42,12 @@
   --radius-lg: 14px;
   --radius: 10px;
   --radius-sm: 7px;
-  --shadow-sm: 0 1px 2px rgba(15, 27, 45, 0.04), 0 1px 3px rgba(15, 27, 45, 0.05);
-  --shadow: 0 4px 14px rgba(15, 27, 45, 0.06), 0 1px 3px rgba(15, 27, 45, 0.05);
-  --shadow-lg: 0 18px 48px rgba(15, 27, 45, 0.16), 0 4px 12px rgba(15, 27, 45, 0.08);
-  --focus: 0 0 0 3px rgba(36, 87, 230, 0.28);
+  --shadow-sm: 0 1px 2px rgba(11, 31, 51, 0.04), 0 1px 3px rgba(11, 31, 51, 0.05);
+  --shadow: 0 4px 14px rgba(11, 31, 51, 0.06), 0 1px 3px rgba(11, 31, 51, 0.05);
+  --shadow-lg: 0 18px 48px rgba(11, 31, 51, 0.16), 0 4px 12px rgba(11, 31, 51, 0.08);
+  --focus: 0 0 0 3px rgba(0, 128, 105, 0.3);
+  --accent: #00a884;
+  --accent-ink: #4ee0a8;
 
   --sidebar: 244px;
   --sidebar-collapsed: 68px;
@@ -214,7 +216,7 @@ mark {
 }
 
 .text-link {
-  color: var(--primary-text);
+  color: var(--wa-green-dark);
   font-weight: 550;
   background: none;
   border: 0;
@@ -274,7 +276,7 @@ mark {
 .btn-primary {
   background: var(--primary);
   color: #fff;
-  box-shadow: 0 1px 2px rgba(36, 87, 230, 0.3);
+  box-shadow: 0 2px 8px rgba(11, 31, 51, 0.22);
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -694,9 +696,10 @@ mark {
   width: 30px;
   height: 30px;
   flex: none;
-  border-radius: 9px;
-  background: linear-gradient(135deg, #2457e6, #3b7bf6);
-  color: #fff;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--accent-ink);
+  box-shadow: 0 3px 10px rgba(11, 31, 51, 0.22);
   font-weight: 750;
   font-size: 15px;
 }
@@ -748,7 +751,7 @@ mark {
   bottom: 8px;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--primary);
+  background: var(--accent);
 }
 
 .nav-label {
@@ -2086,7 +2089,7 @@ mark {
 
 .skeleton {
   display: block;
-  background: linear-gradient(90deg, #edf0f5 25%, #f6f8fb 37%, #edf0f5 63%);
+  background: linear-gradient(90deg, #ededea 25%, #f6f6f3 37%, #ededea 63%);
   background-size: 400% 100%;
   animation: shimmer 1.3s ease infinite;
 }
@@ -2541,7 +2544,7 @@ mark {
   min-height: 320px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border);
-  background: #e9edf3;
+  background: #ebebe6;
   overflow: hidden;
   display: grid;
 }
@@ -2562,7 +2565,7 @@ mark {
 
 .invoice-preview.empty {
   place-items: center;
-  background: repeating-linear-gradient(45deg, #f4f6fa, #f4f6fa 10px, #eff2f7 10px, #eff2f7 20px);
+  background: repeating-linear-gradient(45deg, #f4f4f0, #f4f4f0 10px, #eeeee9 10px, #eeeee9 20px);
 }
 
 .kv-grid {
@@ -3957,7 +3960,7 @@ a.timeline-link:hover {
   margin: 0;
   padding: 10px;
   border-radius: 6px;
-  background: #f7f8fa;
+  background: #f6f6f3;
 }
 
 .chat-fields div {
@@ -4062,7 +4065,7 @@ a.timeline-link:hover {
   gap: 1px;
   padding: 8px;
   border-radius: 6px;
-  background: #f7f8fa;
+  background: #f6f6f3;
 }
 
 .chat-balance span {
@@ -4105,7 +4108,7 @@ a.timeline-link:hover {
   gap: 8px;
   padding: 8px;
   border-radius: 6px;
-  background: #f7f8fa;
+  background: #f6f6f3;
   font-size: 13px;
 }
 
