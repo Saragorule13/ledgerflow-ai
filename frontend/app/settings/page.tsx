@@ -55,7 +55,7 @@ export default function SettingsPage() {
             })}
           </ul>
           <p className="muted small">
-            Requests go through the Next.js <code>/backend</code> rewrite to <code>127.0.0.1:8000</code>. No API keys are used or stored in the browser.
+            Requests go through the Next.js <code>/backend</code> rewrite to <code>BACKEND_URL</code> (default <code>127.0.0.1:8000</code>). The API key is added on the Next.js server and never reaches the browser.
           </p>
         </Card>
 

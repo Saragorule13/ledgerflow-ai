@@ -12,7 +12,8 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/backend/:path*",
-        destination: "http://127.0.0.1:8000/:path*",
+        // Read at build time. Set BACKEND_URL (e.g. the Railway domain) before `next build`.
+        destination: `${(process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "")}/:path*`,
       },
     ];
   },
