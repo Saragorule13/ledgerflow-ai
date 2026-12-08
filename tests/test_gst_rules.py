@@ -64,6 +64,16 @@ def test_gstin_missing_from_mock_2b_is_held():
     assert "mock GSTR-2B" in result.reason
 
 
+def test_demo_vendor_gstins_pass_format_and_split_on_2b():
+    patil = make_invoice(gstin="27AAJFP4821K1Z9")
+    joshi = make_invoice(gstin="27AAEFJ2058P1Z6")
+
+    assert validate_gstin_format(patil).status == "pass"
+    assert validate_gstin_format(joshi).status == "pass"
+    assert validate_mock_gstr_2b(patil).status == "pass"
+    assert validate_mock_gstr_2b(joshi).status == "hold"
+
+
 def test_blocked_category_is_held():
     result = validate_blocked_categories(
         make_invoice(description="Personal expense reimbursement")

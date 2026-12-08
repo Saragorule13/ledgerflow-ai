@@ -19,6 +19,7 @@ GSTIN_PATTERN = re.compile(
 # Demo-only data. This is not a live GSTR-2B lookup.
 MOCK_GSTR_2B_GSTINS = {
     "27AAAAA0000A1Z5",
+    "27AAJFP4821K1Z9",  # Patil Paper Mart (demo vendor)
 }
 
 # Demo-only keyword checks. These are not a complete legal ITC engine.
