@@ -6,7 +6,8 @@
     "watchPatterns": ["src/**", "db/**", "scripts/**", "pyproject.toml", "uv.lock", "Dockerfile"]
   },
   "deploy": {
-    "preDeployCommand": ["python scripts/migrate.py && python -m infer.seed"],
+    "preDeployCommand": ["sh -c 'python scripts/migrate.py && python -m infer.seed'"],
+    "startCommand": "sh -c 'uvicorn infer.api:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips=*'",
     "healthcheckPath": "/health",
     "healthcheckTimeout": 120,
     "restartPolicyType": "ON_FAILURE",
