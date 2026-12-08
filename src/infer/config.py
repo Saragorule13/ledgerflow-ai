@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     app_env: str = "local"
     app_name: str = "infer"
     api_key: str | None = None
+    # Unlocks the dashboard demo routes (WhatsApp Simulator chat, archive demo
+    # runs) outside APP_ENV=local. The API key check still applies.
+    demo_endpoints_enabled: bool = False
     database_url: str = "postgresql://infer:infer_dev@localhost:5432/infer"
     api_host: str = "127.0.0.1"
     api_port: int = 8000

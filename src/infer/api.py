@@ -670,11 +670,16 @@ def list_dev_whatsapp_contacts() -> dict:
     return {"contacts": get_whatsapp_contacts()}
 
 
+def require_demo_endpoints() -> None:
+    """Allow dashboard demo routes locally, or anywhere DEMO_ENDPOINTS_ENABLED is set."""
+    if settings.app_env != "local" and not settings.demo_endpoints_enabled:
+        raise HTTPException(status_code=404, detail="Development endpoint is disabled")
+
+
 @app.post("/dev/chat/simulate")
 def simulate_dashboard_chat(payload: dict) -> dict:
     """Return a live-data conversational reply for the dashboard demo."""
-    if settings.app_env != "local":
-        raise HTTPException(status_code=404, detail="Development endpoint is disabled")
+    require_demo_endpoints()
 
     text = str(payload.get("message", "")).strip()
     if not text:
@@ -1115,8 +1120,7 @@ def list_pending_approvals() -> dict:
 
 @app.post("/dev/approvals/archive-demo")
 def archive_demo_approvals() -> dict:
-    if settings.app_env != "local":
-        raise HTTPException(status_code=404, detail="Development endpoint is disabled")
+    require_demo_endpoints()
     archived_count = archive_demo_approval_runs()
     return {
         "status": "archived",
