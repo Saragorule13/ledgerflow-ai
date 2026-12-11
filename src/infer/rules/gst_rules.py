@@ -20,6 +20,7 @@ GSTIN_PATTERN = re.compile(
 MOCK_GSTR_2B_GSTINS = {
     "27AAAAA0000A1Z5",
     "27AAJFP4821K1Z9",  # Patil Paper Mart (demo vendor)
+    "27AAXCN6482B1Z7",  # NovaCraft Electricals (demo vendor)
 }
 
 # Demo-only keyword checks. These are not a complete legal ITC engine.

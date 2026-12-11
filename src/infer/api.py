@@ -105,6 +105,7 @@ from infer.database import (
     override_held_approval_run,
     save_approval_run,
     save_chat_session,
+    register_party_from_chat,
     save_payment_match,
     save_reminder_draft,
     save_tally_settings,
@@ -244,6 +245,53 @@ def is_whatsapp_admin(sender_id: str) -> bool:
     return _phone_digits(sender_id) in admins
 
 
+def is_vendor_registration_request(normalized: str) -> bool:
+    return any(
+        phrase in normalized
+        for phrase in (
+            "add vendor",
+            "register vendor",
+            "save vendor",
+            "add supplier",
+            "register supplier",
+            "naya vendor",
+            "vendor add",
+            "supplier add",
+        )
+    )
+
+
+def register_vendor_from_run(run_id: str | None, language: str) -> tuple[str, dict]:
+    run = get_approval_run_detail(str(run_id)) if run_id else None
+    candidate = (run or {}).get("candidate") or {}
+    name = str(candidate.get("supplier_name") or "").strip()
+    gstin = str(candidate.get("supplier_gstin") or "").strip().upper()
+    if not name or not gstin:
+        fallback = "I need the supplier name and GSTIN from an invoice before I can add this vendor."
+        return generate_invoice_reply({"event": "vendor_registration_missing_fields"}, language, fallback), {"status": "missing_fields"}
+
+    register_party_from_chat(name, gstin, language, str(run_id) if run_id else None)
+    failed = [item for item in (run or {}).get("rule_results", []) if item.get("status") != "pass"]
+    fallback = (
+        f"I added {name} to your vendor list with GSTIN {gstin}. "
+        "The invoice still needs to be rechecked before posting."
+    )
+    if failed:
+        fallback += " Remaining checks: " + "; ".join(item.get("reason", "Needs review") for item in failed[:3])
+    reply = generate_invoice_reply(
+        {
+            "event": "vendor_registered_from_chat",
+            "supplier_name": name,
+            "gstin": gstin,
+            "remaining_checks": failed[:3],
+            "next_action": "re-upload the invoice or review the remaining holds",
+        },
+        language,
+        fallback,
+    )
+    return reply, {"status": "registered", "supplier_name": name, "gstin": gstin, "run_id": run_id, "remaining_checks": failed[:3]}
+
+
 def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
     text = (message.text or "").strip()
     normalized = text.casefold()
@@ -290,6 +338,9 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                 "• RESET — restart vendor onboarding"
                 + ("\n• SET UP TALLY — enter your TallyPrime company and ledger names" if is_whatsapp_admin(message.sender_id) else "")
             )
+        elif is_vendor_registration_request(normalized):
+            saved_session = get_chat_session(conversation_id)
+            reply, _ = register_vendor_from_run((saved_session or {}).get("active_run_id"), detect_reply_language(text))
         elif (intent := detect_chat_intent(normalized)) is not None:
             language = detect_reply_language(text)
             chat_payload = {"message": text}
@@ -793,6 +844,16 @@ def simulate_dashboard_chat(payload: dict) -> dict:
             language,
             "Theek hai, ab main Hindi/Hinglish mein reply karunga. PENDING likho ya invoice upload karo.",
         )
+    elif is_vendor_registration_request(normalized):
+        reply, data = register_vendor_from_run(chat_payload.get("run_id"), language)
+        remember_session()
+        return {
+            "user_message": text,
+            "reply": reply,
+            "language": language,
+            "intent": "vendor_registration",
+            "data": data,
+        }
     elif (intent := detect_chat_intent(normalized)) is not None:
         reply, data = answer_chat_intent(intent, chat_payload, language)
         remember_session()

@@ -208,7 +208,7 @@ export type PaymentSubmitResult = { payments: PaymentSubmitRow[] };
 
 export type ChatLanguage = "english" | "hinglish" | "hindi";
 
-export type ChatIntent = "tally_setup" | "payment_reminder" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context";
+export type ChatIntent = "tally_setup" | "payment_reminder" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context" | "vendor_registration";
 
 export type ChatReply = {
   user_message: string;

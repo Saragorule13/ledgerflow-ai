@@ -680,6 +680,40 @@ def get_party_names() -> list[str]:
     return [row[0] for row in rows]
 
 
+def register_party_from_chat(
+    name: str,
+    gstin: str,
+    language: str = "english",
+    run_id: str | None = None,
+) -> None:
+    """Register a supplier after an explicit owner action in chat."""
+    audit_run_id = run_id or "chat-vendor-registration"
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO parties (name, gstin, language)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (name) DO UPDATE
+                SET gstin = EXCLUDED.gstin,
+                    language = EXCLUDED.language
+                """,
+                (name, gstin, language),
+            )
+            cursor.execute(
+                """
+                INSERT INTO audit_events (run_id, event_type, payload)
+                VALUES (%s, %s, %s)
+                """,
+                (
+                    audit_run_id,
+                    "vendor_registered_from_chat",
+                    Json({"supplier_name": name, "gstin": gstin, "actor": "chat_operator"}),
+                ),
+            )
+        database_connection.commit()
+
+
 def get_open_invoices() -> list[dict]:
     with get_connection() as database_connection, database_connection.cursor() as cursor:
             cursor.execute(

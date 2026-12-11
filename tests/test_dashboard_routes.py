@@ -197,3 +197,31 @@ def test_simulator_reuses_persisted_supplier_session(monkeypatch):
     assert "₹6,800.00 remaining" in result["reply"]
     assert saved[-1][0] == "simulator:demo-1"
     assert saved[-1][1]["active_supplier_name"] == "Sharma Traders & Co."
+
+
+def test_chat_can_register_vendor_from_held_invoice(monkeypatch):
+    registered = []
+    monkeypatch.setattr(
+        api,
+        "get_approval_run_detail",
+        lambda run_id: {
+            "run_id": run_id,
+            "status": "held",
+            "candidate": {
+                "supplier_name": "NovaCraft Electricals Pvt. Ltd.",
+                "supplier_gstin": "27AAXCN6482B1Z7",
+            },
+            "rule_results": [
+                {"rule_name": "party_match", "status": "hold", "reason": "New supplier."}
+            ],
+        },
+    )
+    monkeypatch.setattr(api, "register_party_from_chat", lambda *args: registered.append(args))
+    monkeypatch.setattr(api, "generate_invoice_reply", lambda facts, language, fallback: fallback)
+
+    reply, data = api.register_vendor_from_run("run-nova", "english")
+
+    assert data["status"] == "registered"
+    assert data["supplier_name"] == "NovaCraft Electricals Pvt. Ltd."
+    assert registered == [("NovaCraft Electricals Pvt. Ltd.", "27AAXCN6482B1Z7", "english", "run-nova")]
+    assert "added" in reply

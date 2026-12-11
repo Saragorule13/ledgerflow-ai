@@ -16,6 +16,10 @@ HSN_CATALOG = {
         "description": "Registers, notebooks, stationery and similar articles",
         "allowed_tax_rates": {18},
     },
+    "8544": {
+        "description": "Insulated electric wire and cable",
+        "allowed_tax_rates": {18},
+    },
 }
 
 
