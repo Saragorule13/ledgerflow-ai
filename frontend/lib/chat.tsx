@@ -80,7 +80,7 @@ export type DocumentAttachmentMessage = {
 export type ChatMessage =
   | (Base & { from: "vendor"; kind: "text"; text: string; delivery: Delivery })
   | (Base & { from: "vendor"; kind: "attachment"; fileKind: FileKind; name: string; size: number; fileId: string | null; delivery: Delivery; caption?: string })
-  | (Base & { from: "agent"; kind: "text"; text: string; language?: ChatLanguage })
+  | (Base & { from: "agent"; kind: "text"; text: string; language?: ChatLanguage; outbound?: boolean; delivery?: Delivery })
   | (Base & { from: "agent"; kind: "progress"; stages: string[]; state: "running" | "done" | "failed"; startedAt: number; finishedAt?: number })
   | (Base & { from: "agent"; kind: "invoice"; invoice: InvoiceSummary; fileId: string | null })
   | (Base & { from: "agent"; kind: "approval"; invoice: InvoiceSummary; reply: string; failures: { rule: string; reason: string }[]; language?: ChatLanguage })
@@ -571,7 +571,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       try {
         if (fileKind === "pdf" || fileKind === "image") {
-          const body = await api.simulateUpload(file, onProgress);
+          const body = await api.simulateUpload(file, onProgress, conversationId);
           acknowledge();
           const result = body.result;
           if (!result) throw new Error("The backend did not return an invoice result.");
@@ -656,7 +656,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           }
           append(...next);
         } else {
-          const body = await api.simulateUpload(file, onProgress);
+          const body = await api.simulateUpload(file, onProgress, conversationId);
           acknowledge();
           update(vendorMessageId, { delivery: "read" });
           update(progressId, { state: "done", finishedAt: Date.now() });
@@ -810,6 +810,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               `${payer} का रिमाइंडर स्वीकृत हुआ। ${amount} का भुगतान रिमाइंडर भेज दिया गया है।`,
             ) + `\n${channel}`,
         });
+        const whatsappDelivered = delivery?.channel === "whatsapp" || delivery?.channel === "simulator" || delivery?.channels?.some((item) => item.channel === "whatsapp");
+        if (whatsappDelivered && result.message) {
+          append({
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            outbound: true,
+            delivery: "read",
+            language,
+            text: result.message,
+          });
+        }
       } catch (error) {
         append(failure(error, null));
       }

@@ -147,6 +147,18 @@ $env:PYTHONPATH = "src"
 
 **5. Frontend.** Open http://localhost:3000.
 
+The dashboard simulator and WhatsApp workflow keep durable conversation context
+in `chat_sessions`: the last supplier, invoice, run, and language are reused for
+follow-up questions. Apply the migrations before testing this behavior, then
+upload one invoice and ask a follow-up such as `Iska payment pending hai?` after
+refreshing the dashboard.
+
+Approved collection reminders can also be delivered by email. Add the
+recipient's email when registering a contact, configure the optional SMTP
+variables in `.env`, and set `EMAIL_SEND_ENABLED=true`. Approval remains the
+single gate: one approved reminder is attempted on WhatsApp and email, and the
+response reports `sent`, `partial`, or `delivery_failed` per channel.
+
 ```powershell
 cd frontend; npm install; npm run dev
 ```

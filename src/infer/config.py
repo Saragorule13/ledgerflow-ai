@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     twilio_webhook_url: str | None = None
     twilio_content_sid: str | None = None
     twilio_template_variables: bool = False
+    email_send_enabled: bool = False
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    email_from: str | None = None
+    smtp_use_tls: bool = True
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

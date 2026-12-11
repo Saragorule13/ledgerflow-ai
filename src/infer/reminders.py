@@ -73,6 +73,14 @@ def _whatsapp_number_for(payer_name: str) -> str | None:
     return None
 
 
+def _email_for(payer_name: str) -> str | None:
+    key = supplier_key(payer_name)
+    for contact in get_whatsapp_contacts():
+        if contact.get("party_name") and supplier_key(contact["party_name"]) == key and contact.get("status") == "active":
+            return contact.get("email")
+    return None
+
+
 def _recently_sent(reminders: list[dict], amount_due: Decimal, now: datetime) -> dict | None:
     for reminder in reminders:
         if reminder["status"] != "sent" or not reminder.get("sent_at"):
@@ -148,17 +156,56 @@ def provider_message_id(response: dict) -> str | None:
     return str(messages[0].get("id")) if messages and messages[0].get("id") else None
 
 
-def deliver_reminder(reminder: dict, send_enabled: bool, sender) -> dict:
-    """Send an approved reminder and record the outcome. Call only after approval."""
+def deliver_reminder(
+    reminder: dict,
+    send_enabled: bool,
+    sender,
+    email_send_enabled: bool = False,
+    email_sender=None,
+) -> dict:
+    """Send an approved reminder to every configured channel."""
     phone = reminder.get("recipient")
+    email = _email_for(reminder.get("payer_name") or "") if email_send_enabled else None
+    attempts = []
+    successes = []
+    failures = []
+
     if send_enabled and phone:
         try:
             response = sender(phone, reminder["message"])
         except (RuntimeError, OSError, ValueError) as error:
-            record_reminder_delivery(reminder["reminder_id"], "whatsapp", False, phone, error=str(error))
-            return {"status": "delivery_failed", "channel": "whatsapp", "recipient": phone, "error": str(error)}
-        record_reminder_delivery(reminder["reminder_id"], "whatsapp", True, phone, provider_message_id(response))
-        return {"status": "sent", "channel": "whatsapp", "recipient": phone}
+            attempts.append("whatsapp")
+            failures.append({"channel": "whatsapp", "recipient": phone, "error": str(error)})
+        else:
+            attempts.append("whatsapp")
+            successes.append({"channel": "whatsapp", "recipient": phone, "provider_message_id": provider_message_id(response)})
+
+    if email_send_enabled and email and email_sender is not None:
+        try:
+            response = email_sender(email, reminder["message"])
+        except (RuntimeError, OSError, ValueError) as error:
+            attempts.append("email")
+            failures.append({"channel": "email", "recipient": email, "error": str(error)})
+        else:
+            attempts.append("email")
+            successes.append({"channel": "email", "recipient": email, "provider_message_id": provider_message_id(response)})
+
+    if attempts:
+        status = "sent" if not failures else "partial" if successes else "delivery_failed"
+        record_reminder_delivery(
+            reminder["reminder_id"],
+            ",".join(attempts),
+            bool(successes),
+            phone or email,
+            ",".join(item["provider_message_id"] for item in successes if item.get("provider_message_id")) or None,
+            error="; ".join(item["error"] for item in failures) or None,
+            delivery_state=status,
+        )
+        if len(attempts) == 1 and attempts[0] == "whatsapp" and not failures:
+            return {"status": status, "channel": "whatsapp", "recipient": phone}
+        if len(attempts) == 1 and attempts[0] == "whatsapp" and failures:
+            return {"status": status, "channel": "whatsapp", "recipient": phone, "error": failures[0]["error"]}
+        return {"status": status, "channels": successes, "failures": failures}
 
     record_reminder_delivery(reminder["reminder_id"], "simulator", True, phone or reminder.get("payer_name"))
     return {"status": "sent", "channel": "simulator", "recipient": phone or reminder.get("payer_name")}

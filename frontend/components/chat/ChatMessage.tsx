@@ -494,9 +494,9 @@ export const ChatMessageView = memo(function ChatMessageView({ message, handlers
         );
       }
       return (
-        <Bubble side="in">
+        <Bubble side={message.outbound ? "out" : "in"}>
           <p className="bubble-text">{mark(message.text)}</p>
-          <Meta at={message.at} language={message.language} demo={message.demo} />
+          <Meta at={message.at} delivery={message.outbound ? message.delivery : undefined} language={message.language} demo={message.demo} />
         </Bubble>
       );
     case "attachment":

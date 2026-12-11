@@ -73,6 +73,7 @@ def test_simulator_answers_payment_status_from_records(monkeypatch):
     monkeypatch.setattr(api.settings, "app_env", "local")
     monkeypatch.setattr(api, "handle_tally_setup_text", lambda conversation_id, text, actor, language_hint=None: None)
     monkeypatch.setattr(api, "get_pending_approval_runs", lambda: [])
+    monkeypatch.setattr(api, "list_approval_runs", lambda limit=200: [])
     monkeypatch.setattr(api, "get_pending_reminder_drafts", lambda: [])
     monkeypatch.setattr(api, "list_posted_invoices", lambda: [])
     monkeypatch.setattr(
@@ -96,3 +97,103 @@ def test_simulator_answers_payment_status_from_records(monkeypatch):
     assert result["intent"] == "payment_status"
     assert result["language"] == "hinglish"
     assert "₹6,800.00 remaining" in result["reply"]
+
+
+def test_supplier_context_overrides_last_invoice_focus(monkeypatch):
+    monkeypatch.setattr(
+        api,
+        "list_approval_runs",
+        lambda limit=200: [
+            {
+                "run_id": "sharma-run",
+                "status": "posted",
+                "candidate": {
+                    "supplier_name": "Sharma Traders & Co.",
+                    "supplier_gstin": "27AABCU9603R1ZM",
+                    "invoice_number": "INV-SHARMA-1",
+                    "total_amount": "11800.00",
+                },
+            },
+            {
+                "run_id": "gupta-run",
+                "status": "posted",
+                "candidate": {
+                    "supplier_name": "Gupta Wholesale",
+                    "supplier_gstin": "27AAACG1234A1ZQ",
+                    "invoice_number": "INV-GUPTA-1",
+                    "total_amount": "9000.00",
+                },
+            },
+        ],
+    )
+    monkeypatch.setattr(
+        api,
+        "list_payments",
+        lambda limit=200: [
+            {
+                "amount": "5000.00",
+                "matched_invoice_number": "INV-SHARMA-1",
+            }
+        ],
+    )
+
+    context = api.resolve_supplier_context("Sharma ka payment pending hai?")
+
+    assert context["supplier_name"] == "Sharma Traders & Co."
+    assert context["latest_invoice_number"] == "INV-SHARMA-1"
+    assert context["invoices"][0]["amount_due"] == "6800.00"
+
+
+def test_simulator_reuses_persisted_supplier_session(monkeypatch):
+    saved = []
+    monkeypatch.setattr(api.settings, "app_env", "local")
+    monkeypatch.setattr(api, "handle_tally_setup_text", lambda conversation_id, text, actor, language_hint=None: None)
+    monkeypatch.setattr(
+        api,
+        "get_chat_session",
+        lambda conversation_id: {
+            "conversation_id": conversation_id,
+            "active_supplier_name": "Sharma Traders & Co.",
+            "active_supplier_gstin": "27AABCU9603R1ZM",
+            "active_invoice_number": "INV-SHARMA-1",
+            "active_run_id": "sharma-run",
+            "language": "hinglish",
+        },
+    )
+    monkeypatch.setattr(api, "save_chat_session", lambda conversation_id, context: saved.append((conversation_id, context)))
+    monkeypatch.setattr(api, "get_pending_approval_runs", lambda: [])
+    monkeypatch.setattr(api, "get_pending_reminder_drafts", lambda: [])
+    monkeypatch.setattr(
+        api,
+        "list_posted_invoices",
+        lambda: [{"invoice_number": "INV-SHARMA-1", "total_amount": "11800.00"}],
+    )
+    monkeypatch.setattr(
+        api,
+        "list_approval_runs",
+        lambda limit=200: [
+            {
+                "run_id": "sharma-run",
+                "status": "posted",
+                "candidate": {
+                    "supplier_name": "Sharma Traders & Co.",
+                    "supplier_gstin": "27AABCU9603R1ZM",
+                    "invoice_number": "INV-SHARMA-1",
+                    "total_amount": "11800.00",
+                },
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        api,
+        "list_payments",
+        lambda limit=200: [{"amount": "5000.00", "matched_invoice_number": "INV-SHARMA-1"}],
+    )
+
+    result = api.simulate_dashboard_chat({"message": "Iska payment pending hai?", "conversation_id": "demo-1"})
+
+    assert result["intent"] == "payment_status"
+    assert result["language"] == "hinglish"
+    assert "₹6,800.00 remaining" in result["reply"]
+    assert saved[-1][0] == "simulator:demo-1"
+    assert saved[-1][1]["active_supplier_name"] == "Sharma Traders & Co."

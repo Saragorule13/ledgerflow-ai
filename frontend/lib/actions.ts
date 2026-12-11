@@ -80,6 +80,7 @@ export function useApprovalActions() {
         const result = decision === "approve" ? await api.approveReminder(reminderId) : await api.rejectReminder(reminderId);
         if (decision === "reject") toast.success("Reminder cancelled", "Nothing was sent. Recorded in the audit trail.");
         else if (result.delivery?.status === "delivery_failed") toast.error("Reminder approved but not delivered", result.delivery.error ?? "Delivery failed.");
+        else if (result.delivery?.channels?.some((channel) => channel.channel === "email")) toast.success("Reminder sent", "Delivered through the configured channels.");
         else toast.success("Reminder sent", result.delivery?.channel === "whatsapp" ? "Delivered on WhatsApp." : "Delivered to the WhatsApp Simulator.");
         await refresh();
         return result;

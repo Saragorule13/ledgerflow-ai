@@ -65,7 +65,9 @@ def generate_invoice_reply(
         "Write one natural reply using only the verified facts below. "
         "Do not change, calculate, or invent any number. "
         "Use INR currency. Keep it under 350 characters. "
-        f"Preferred language: {language}. Hinglish means conversational Hindi written in Latin script.\n\n"
+        "Sound warm and conversational, not robotic. State the result first and give one clear next action when appropriate. "
+        "Do not use generic phrases such as 'I understand' when you can answer directly. "
+        f"Preferred language: {language}. Hinglish means conversational Hindi written in Latin script, not formal Hindi transliteration.\n\n"
         f"Verified facts:\n{json.dumps(facts, ensure_ascii=False)}"
     )
     try:

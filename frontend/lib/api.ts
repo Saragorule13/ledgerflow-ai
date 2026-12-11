@@ -141,9 +141,16 @@ export type ReminderApproval = {
   sent_at?: string | null;
 };
 
-export type ReminderDelivery = { status: "sent" | "delivery_failed"; channel: "whatsapp" | "simulator"; recipient: string | null; error?: string };
+export type ReminderDelivery = {
+  status: "sent" | "partial" | "delivery_failed";
+  channel?: "whatsapp" | "simulator";
+  channels?: { channel: "whatsapp" | "email"; recipient: string; provider_message_id?: string | null }[];
+  recipient?: string | null;
+  error?: string;
+  failures?: { channel: string; recipient: string; error: string }[];
+};
 
-export type ReminderDecision = { status: string; delivery?: ReminderDelivery; payer_name?: string; amount_due?: string | null };
+export type ReminderDecision = { status: string; message?: string; delivery?: ReminderDelivery; payer_name?: string; amount_due?: string | null };
 
 export type Approval = InvoiceApproval | ReminderApproval;
 
@@ -201,7 +208,7 @@ export type PaymentSubmitResult = { payments: PaymentSubmitRow[] };
 
 export type ChatLanguage = "english" | "hinglish" | "hindi";
 
-export type ChatIntent = "tally_setup" | "payment_reminder" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity";
+export type ChatIntent = "tally_setup" | "payment_reminder" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context";
 
 export type ChatReply = {
   user_message: string;
@@ -466,8 +473,8 @@ export const api = {
 
   simulateChat: (message: string, context?: { conversation_id?: string; language?: ChatLanguage; run_id?: string; invoice_number?: string; invoice_total?: string }) =>
     postJson<ChatReply>("/dev/chat/simulate", { message, ...context }),
-  simulateUpload: (file: File, onProgress?: (fraction: number) => void) =>
-    uploadFile<SimulatedUploadResult>("/dev/chat/simulate/upload", file, onProgress),
+  simulateUpload: (file: File, onProgress?: (fraction: number) => void, conversationId = "default") =>
+    uploadFile<SimulatedUploadResult>(`/dev/chat/simulate/upload?conversation_id=${encodeURIComponent(conversationId)}`, file, onProgress),
 
   tallyPreview: (runId: string, format: TallyFormat = "xml") =>
     request<TallyPreview>(`/runs/${encodeURIComponent(runId)}/tally-export?format=${format}`),

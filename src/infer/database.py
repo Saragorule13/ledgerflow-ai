@@ -30,6 +30,69 @@ def check_database() -> bool:
         return False
 
 
+def get_chat_session(conversation_id: str) -> dict | None:
+    try:
+        with get_connection() as database_connection, database_connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT conversation_id, active_supplier_name, active_supplier_gstin,
+                       active_invoice_number, active_run_id, language, updated_at
+                FROM chat_sessions
+                WHERE conversation_id = %s
+                """,
+                (conversation_id,),
+            )
+            row = cursor.fetchone()
+    except psycopg.Error:
+        # Session memory is an enhancement, not a reason to take the chat down
+        # when a local database is unavailable or the migration is pending.
+        return None
+    if row is None:
+        return None
+    return {
+        "conversation_id": row[0],
+        "active_supplier_name": row[1],
+        "active_supplier_gstin": row[2],
+        "active_invoice_number": row[3],
+        "active_run_id": row[4],
+        "language": row[5],
+        "updated_at": row[6].isoformat(),
+    }
+
+
+def save_chat_session(conversation_id: str, context: dict) -> None:
+    try:
+        with get_connection() as database_connection:
+            with database_connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO chat_sessions (
+                        conversation_id, active_supplier_name, active_supplier_gstin,
+                        active_invoice_number, active_run_id, language
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (conversation_id) DO UPDATE SET
+                        active_supplier_name = COALESCE(EXCLUDED.active_supplier_name, chat_sessions.active_supplier_name),
+                        active_supplier_gstin = COALESCE(EXCLUDED.active_supplier_gstin, chat_sessions.active_supplier_gstin),
+                        active_invoice_number = COALESCE(EXCLUDED.active_invoice_number, chat_sessions.active_invoice_number),
+                        active_run_id = COALESCE(EXCLUDED.active_run_id, chat_sessions.active_run_id),
+                        language = COALESCE(EXCLUDED.language, chat_sessions.language),
+                        updated_at = now()
+                    """,
+                    (
+                        conversation_id,
+                        context.get("active_supplier_name"),
+                        context.get("active_supplier_gstin"),
+                        context.get("active_invoice_number"),
+                        context.get("active_run_id"),
+                        context.get("language") or "english",
+                    ),
+                )
+            database_connection.commit()
+    except psycopg.Error:
+        return
+
+
 def connection() -> Generator[psycopg.Connection]:
     with get_connection() as database_connection:
         yield database_connection
@@ -39,19 +102,21 @@ def save_whatsapp_contact(
     phone_number: str,
     party_name: str | None = None,
     gstin: str | None = None,
+    email: str | None = None,
 ) -> None:
     with get_connection() as database_connection:
         with database_connection.cursor() as cursor:
             cursor.execute(
                 """
-                INSERT INTO whatsapp_contacts (phone_number, party_name, gstin)
-                VALUES (%s, %s, %s)
+                INSERT INTO whatsapp_contacts (phone_number, party_name, gstin, email)
+                VALUES (%s, %s, %s, %s)
                 ON CONFLICT (phone_number) DO UPDATE
                 SET party_name = EXCLUDED.party_name,
                     gstin = EXCLUDED.gstin,
+                    email = COALESCE(EXCLUDED.email, whatsapp_contacts.email),
                     status = 'active'
                 """,
-                (phone_number, party_name, gstin),
+                (phone_number, party_name, gstin, email),
             )
         database_connection.commit()
 
@@ -60,7 +125,7 @@ def get_whatsapp_contact(phone_number: str) -> dict | None:
     with get_connection() as database_connection, database_connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT phone_number, party_name, gstin, status
+            SELECT phone_number, party_name, gstin, email, status
             FROM whatsapp_contacts
             WHERE phone_number = %s
             """,
@@ -73,7 +138,8 @@ def get_whatsapp_contact(phone_number: str) -> dict | None:
         "phone_number": row[0],
         "party_name": row[1],
         "gstin": row[2],
-        "status": row[3],
+        "email": row[3],
+        "status": row[4],
     }
 
 
@@ -81,7 +147,7 @@ def get_whatsapp_contacts() -> list[dict]:
     with get_connection() as database_connection, database_connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT phone_number, party_name, gstin, status
+            SELECT phone_number, party_name, gstin, email, status
             FROM whatsapp_contacts
             ORDER BY created_at DESC
             """
@@ -92,7 +158,8 @@ def get_whatsapp_contacts() -> list[dict]:
             "phone_number": row[0],
             "party_name": row[1],
             "gstin": row[2],
-            "status": row[3],
+            "email": row[3],
+            "status": row[4],
         }
         for row in rows
     ]
@@ -949,6 +1016,7 @@ def record_reminder_delivery(
     recipient: str | None,
     provider_message_id: str | None = None,
     error: str | None = None,
+    delivery_state: str | None = None,
 ) -> None:
     """Store the outcome of sending an approved reminder, with its audit event."""
     with get_connection() as database_connection:
@@ -962,7 +1030,7 @@ def record_reminder_delivery(
                 WHERE id = %s AND status = 'approved'
                 """,
                 (
-                    "sent" if delivered else "delivery_failed",
+                    delivery_state or ("sent" if delivered else "delivery_failed"),
                     channel,
                     "delivered" if delivered else "failed",
                     recipient,

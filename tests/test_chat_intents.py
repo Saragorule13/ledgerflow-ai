@@ -43,7 +43,9 @@ def test_detects_data_backed_intents():
 
 def test_english_words_are_not_detected_as_hinglish():
     assert detect_reply_language("Check payment status") == "english"
+    assert detect_reply_language("Is the payment pending?") == "english"
     assert detect_reply_language("Iska payment pending hai kya?") == "hinglish"
+    assert detect_reply_language("Usko reminder bhejo") == "hinglish"
 
 
 def test_partial_payment_status_reports_remaining_balance_in_hinglish():

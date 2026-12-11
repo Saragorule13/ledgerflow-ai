@@ -3,6 +3,7 @@ import logging
 import re
 import secrets
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,6 +21,7 @@ from langgraph.types import Command
 from starlette.concurrency import run_in_threadpool
 
 from infer.adapters.fake_extractor import extract_invoice
+from infer.adapters.email import send_email
 from infer.adapters.file_upload import (
     UploadValidationError,
     store_upload,
@@ -60,8 +62,13 @@ from infer.chat_intents import (
     answer_collection_reminder,
     answer_explain_invoice,
     answer_payment_status,
+    answer_supplier_context,
     answer_today_activity,
     answer_unmatched_payments,
+    conversational_greeting,
+    conversational_help,
+    conversational_invoice_prompt,
+    conversational_unknown,
     detect_chat_intent,
 )
 from infer.config import get_settings
@@ -72,6 +79,7 @@ from infer.database import (
     delete_whatsapp_onboarding,
     get_approval_run,
     get_approval_run_detail,
+    get_chat_session,
     get_existing_invoice_keys,
     get_open_invoices,
     get_party_languages,
@@ -96,6 +104,7 @@ from infer.database import (
     mark_reminder_decided,
     override_held_approval_run,
     save_approval_run,
+    save_chat_session,
     save_payment_match,
     save_reminder_draft,
     save_tally_settings,
@@ -240,6 +249,7 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
     normalized = text.casefold()
     contact = get_whatsapp_contact(message.sender_id)
     session = get_whatsapp_onboarding(message.sender_id)
+    conversation_id = f"whatsapp:{_phone_digits(message.sender_id)}"
 
     if contact and contact["status"] == "active":
         pending = [
@@ -279,6 +289,28 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                 "• STATUS — show your review queue\n"
                 "• RESET — restart vendor onboarding"
                 + ("\n• SET UP TALLY — enter your TallyPrime company and ledger names" if is_whatsapp_admin(message.sender_id) else "")
+            )
+        elif (intent := detect_chat_intent(normalized)) is not None:
+            language = detect_reply_language(text)
+            chat_payload = {"message": text}
+            supplier_context = resolve_supplier_context(text)
+            saved_session = get_chat_session(conversation_id)
+            if not supplier_context and saved_session and saved_session.get("active_supplier_name"):
+                supplier_context = resolve_supplier_context(saved_session["active_supplier_name"])
+            if supplier_context:
+                chat_payload["supplier_context"] = supplier_context
+                if supplier_context.get("latest_invoice_number"):
+                    chat_payload["invoice_number"] = supplier_context["latest_invoice_number"]
+            reply, _ = answer_chat_intent(intent, chat_payload, language)
+            save_chat_session(
+                conversation_id,
+                {
+                    "active_supplier_name": (supplier_context or {}).get("supplier_name") or (saved_session or {}).get("active_supplier_name") or contact.get("party_name"),
+                    "active_supplier_gstin": (supplier_context or {}).get("supplier_gstin") or (saved_session or {}).get("active_supplier_gstin") or contact.get("gstin"),
+                    "active_invoice_number": chat_payload.get("invoice_number") or (saved_session or {}).get("active_invoice_number"),
+                    "active_run_id": (saved_session or {}).get("active_run_id"),
+                    "language": language,
+                },
             )
         elif normalized in {"pending", "status", "my invoices", "review queue"}:
             if not pending:
@@ -505,6 +537,17 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
             run_id=result.get("run_id"),
         )
         language = detect_reply_language(message.text or "")
+        candidate = result.get("candidate") or {}
+        save_chat_session(
+            f"whatsapp:{_phone_digits(message.sender_id)}",
+            {
+                "active_supplier_name": candidate.get("supplier_name"),
+                "active_supplier_gstin": candidate.get("supplier_gstin"),
+                "active_invoice_number": candidate.get("invoice_number"),
+                "active_run_id": result.get("run_id"),
+                "language": language,
+            },
+        )
         safe_send_whatsapp_text(
             message.sender_id,
             build_invoice_update(result, language),
@@ -690,15 +733,45 @@ def simulate_dashboard_chat(payload: dict) -> dict:
     # TallyPrime setup runs first: while it is in progress, every reply
     # (SKIP, CANCEL, a ledger name) is an answer to its current question.
     conversation_id = "simulator:" + str(payload.get("conversation_id") or "default")[:64]
+    session = get_chat_session(conversation_id)
     language_hint = str(payload.get("language") or "") or None
+    if not language_hint and session and session.get("language"):
+        language = session["language"]
+    chat_payload = dict(payload)
+    supplier_context = resolve_supplier_context(text)
+    if not supplier_context and session and session.get("active_supplier_name"):
+        supplier_context = resolve_supplier_context(session["active_supplier_name"])
+    if supplier_context:
+        chat_payload["supplier_context"] = supplier_context
+        if supplier_context.get("latest_invoice_number"):
+            # An explicit supplier mention wins over the last uploaded invoice
+            # focus, so "Sharma ka payment?" cannot accidentally answer for
+            # the more recently uploaded Gupta invoice.
+            chat_payload["invoice_number"] = supplier_context["latest_invoice_number"]
+    if not chat_payload.get("invoice_number") and session and session.get("active_invoice_number"):
+        chat_payload["invoice_number"] = session["active_invoice_number"]
+
+    def remember_session() -> None:
+        resolved = supplier_context if supplier_context and not supplier_context.get("ambiguous") else {}
+        save_chat_session(
+            conversation_id,
+            {
+                "active_supplier_name": resolved.get("supplier_name") or (session or {}).get("active_supplier_name"),
+                "active_supplier_gstin": resolved.get("supplier_gstin") or (session or {}).get("active_supplier_gstin"),
+                "active_invoice_number": chat_payload.get("invoice_number") or (session or {}).get("active_invoice_number"),
+                "active_run_id": chat_payload.get("run_id") or (session or {}).get("active_run_id"),
+                "language": language,
+            },
+        )
     setup = handle_tally_setup_text(conversation_id, text, "chat_operator", language_hint)
     if setup is not None:
+        remember_session()
         return {"user_message": text, "reply": setup["reply"], "language": setup["language"], "intent": setup["intent"], "data": setup["data"]}
     pending = get_pending_approval_runs()
     if normalized in {"hi", "hello", "hey", "namaste"}:
-        reply = "Hi! I can process invoices, check pending approvals, and track payments. Try PENDING or send an invoice."
+        reply = conversational_greeting(language)
     elif normalized in {"help", "menu", "options"}:
-        reply = "I can extract invoices, validate GST/HSN, match payments, and prepare reminders. Try PENDING or STATUS."
+        reply = conversational_help(language)
     elif (
         ("hindi" in normalized or "hinglish" in normalized or "batao" in normalized)
         and "pending" not in normalized
@@ -713,12 +786,23 @@ def simulate_dashboard_chat(payload: dict) -> dict:
             "Theek hai, ab main Hindi/Hinglish mein reply karunga. PENDING likho ya invoice upload karo.",
         )
     elif (intent := detect_chat_intent(normalized)) is not None:
-        reply, data = answer_chat_intent(intent, payload, language)
+        reply, data = answer_chat_intent(intent, chat_payload, language)
+        remember_session()
         return {
             "user_message": text,
             "reply": reply,
             "language": language,
             "intent": intent,
+            "data": data,
+        }
+    elif supplier_context:
+        reply, data = answer_supplier_context(supplier_context, language)
+        remember_session()
+        return {
+            "user_message": text,
+            "reply": reply,
+            "language": language,
+            "intent": "supplier_context",
             "data": data,
         }
     elif normalized in {"pending", "status", "my invoices", "review queue"} or "pending" in normalized or "status" in normalized:
@@ -744,10 +828,11 @@ def simulate_dashboard_chat(payload: dict) -> dict:
                 fallback,
             )
     elif "invoice" in normalized or "bill" in normalized:
-        reply = "Send the invoice image or PDF here and I’ll extract the fields, validate it, and place it in the approval queue."
+        reply = conversational_invoice_prompt(language)
     else:
-        reply = "I understand. Try HELP, PENDING, STATUS, or upload an invoice so I can take action."
+        reply = conversational_unknown(language)
 
+    remember_session()
     return {"user_message": text, "reply": reply, "language": language}
 
 
@@ -792,8 +877,73 @@ def answer_chat_intent(intent: str, payload: dict, language: str) -> tuple[str, 
     return answer_today_activity(list_approval_runs(), list_payments(), language)
 
 
+def resolve_supplier_context(text: str) -> dict | None:
+    """Resolve a supplier mentioned in chat from persisted invoice history."""
+    normalized = tally_supplier_key(text)
+    if not normalized:
+        return None
+
+    runs = list_approval_runs(limit=500)
+    candidates: dict[str, dict] = {}
+    for run in runs:
+        candidate = run.get("candidate") or {}
+        name = str(candidate.get("supplier_name") or candidate.get("supplier") or "").strip()
+        if not name:
+            continue
+        supplier_normalized = tally_supplier_key(name)
+        supplier_tokens = {token for token in supplier_normalized.split() if len(token) >= 4}
+        if supplier_normalized in normalized or supplier_tokens & set(normalized.split()):
+            candidates.setdefault(
+                supplier_normalized,
+                {"supplier_name": name, "supplier_gstin": candidate.get("supplier_gstin"), "runs": []},
+            )["runs"].append(run)
+
+    if not candidates:
+        return None
+    if len(candidates) > 1:
+        return {"ambiguous": True, "matches": [item["supplier_name"] for item in candidates.values()]}
+
+    context = next(iter(candidates.values()))
+    invoices: dict[str, dict] = {}
+    for run in context["runs"]:
+        candidate = run.get("candidate") or {}
+        number = str(candidate.get("invoice_number") or "").strip()
+        if not number:
+            continue
+        invoices.setdefault(
+            number.upper(),
+            {
+                "invoice_number": number,
+                "status": run.get("status"),
+                "total_amount": candidate.get("total_amount"),
+                "amount_received": "0.00",
+                "amount_due": candidate.get("total_amount"),
+            },
+        )
+
+    payments = list_payments(limit=500)
+    for payment in payments:
+        number = str(payment.get("matched_invoice_number") or "").upper()
+        if number not in invoices:
+            continue
+        try:
+            received = Decimal(str(invoices[number]["amount_received"])) + Decimal(str(payment.get("amount") or 0))
+            total = Decimal(str(invoices[number].get("total_amount") or 0))
+            invoices[number]["amount_received"] = f"{received:.2f}"
+            invoices[number]["amount_due"] = f"{max(total - received, Decimal(0)):.2f}"
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+
+    ordered = sorted(invoices.values(), key=lambda item: item["invoice_number"], reverse=True)
+    context.update({"invoices": ordered, "latest_invoice_number": ordered[0]["invoice_number"] if ordered else None})
+    return context
+
+
 @app.post("/dev/chat/simulate/upload")
-async def simulate_dashboard_upload(file: UploadFile = File(...)) -> dict:  # noqa: B008
+async def simulate_dashboard_upload(
+    file: UploadFile = File(...),
+    conversation_id: str = Query(default="default"),
+) -> dict:  # noqa: B008
     """Process a demo attachment through the real invoice or voice pipeline."""
     filename = file.filename or "attachment"
     suffix = Path(filename).suffix.lower()
@@ -810,6 +960,17 @@ async def simulate_dashboard_upload(file: UploadFile = File(...)) -> dict:  # no
     except (RuntimeError, ValueError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     language = detect_reply_language(filename)
+    candidate = result.get("candidate") or {}
+    save_chat_session(
+        "simulator:" + conversation_id[:64],
+        {
+            "active_supplier_name": candidate.get("supplier_name"),
+            "active_supplier_gstin": candidate.get("supplier_gstin"),
+            "active_invoice_number": candidate.get("invoice_number"),
+            "active_run_id": result.get("run_id"),
+            "language": language,
+        },
+    )
     reply = await run_in_threadpool(build_invoice_update, result, language)
     return {
         "filename": filename,
@@ -867,7 +1028,7 @@ def register_dev_whatsapp_contact(payload: dict) -> dict:
     if not phone_number.isdigit():
         raise HTTPException(status_code=400, detail="phone_number must contain digits only")
     party_name = payload.get("party_name")
-    save_whatsapp_contact(phone_number, party_name, payload.get("gstin"))
+    save_whatsapp_contact(phone_number, party_name, payload.get("gstin"), payload.get("email"))
     return {"status": "registered", "contact": get_whatsapp_contact(phone_number)}
 
 
@@ -1478,7 +1639,29 @@ def approve_reminder(reminder_id: int) -> dict:
         raise HTTPException(status_code=409, detail=str(error)) from error
 
     # Send only now, after the approval is recorded.
-    delivery = deliver_reminder(reminder, settings.whatsapp_send_enabled, send_whatsapp_text)
+    email_sender = None
+    if settings.email_send_enabled and settings.smtp_host and settings.email_from:
+        email_sender = lambda recipient, message: send_email(
+            recipient,
+            f"Payment reminder: invoice {reminder.get('invoice_number', '')}",
+            message,
+            host=settings.smtp_host,
+            port=settings.smtp_port,
+            username=settings.smtp_username,
+            password=settings.smtp_password,
+            sender=settings.email_from,
+            use_tls=settings.smtp_use_tls,
+        )
+    if settings.email_send_enabled:
+        delivery = deliver_reminder(
+            reminder,
+            settings.whatsapp_send_enabled,
+            send_whatsapp_text,
+            True,
+            email_sender,
+        )
+    else:
+        delivery = deliver_reminder(reminder, settings.whatsapp_send_enabled, send_whatsapp_text)
     return {**reminder, "status": delivery["status"], "delivery": delivery}
 
 

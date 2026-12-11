@@ -14,19 +14,13 @@ def detect_reply_language(text: str) -> Literal["english", "hinglish", "hindi"]:
     if re.search(r"[\u0900-\u097F]", text):
         return "hindi"
 
+    # Use strong conversational markers rather than substrings. For example,
+    # "Usko reminder bhejo" should stay Hinglish, while plain English
+    # containing "payment" must not be classified as Hinglish.
     hinglish_words = {
-        "hai",
-        "hain",
-        "kripya",
-        "bhej",
-        "dena",
-        "pay",
-        "hindi",
-        "mein",
-        "baaki",
-        "baki",
-        "chahiye",
-        "karna",
+        "hai", "hain", "haan", "kya", "iska", "iske", "isko", "uska", "uske", "usko",
+        "batao", "dikhao", "kripya", "bhej", "bhejo", "bhejna", "bhejun", "dena", "do",
+        "kar", "karo", "hindi", "mein", "baaki", "baki", "chahiye", "karna",
     }
     # Match whole words: a substring check would treat "payment" as the
     # Hinglish word "pay" and reply to English users in Hinglish.

@@ -102,6 +102,82 @@ def _pick(language: str, english: str, hinglish: str, hindi: str) -> str:
     return english
 
 
+def conversational_greeting(language: str) -> str:
+    return _pick(
+        language,
+        "Hi! I’m LedgerFlow. Send an invoice, payment CSV, or ask about a pending payment. I’ll check the records and wait for your approval before sending or posting anything.",
+        "Hi! Main LedgerFlow hoon. Invoice, payment CSV bhejo ya pending payment ke baare mein poochho. Main records check karke bataunga—send ya post karne se pehle aapki approval loonga.",
+        "नमस्ते! मैं LedgerFlow हूँ। इनवॉइस या भुगतान CSV भेजें, या किसी लंबित भुगतान के बारे में पूछें। मैं रिकॉर्ड जाँचकर बताऊँगा और भेजने या पोस्ट करने से पहले आपकी मंज़ूरी लूँगा।",
+    )
+
+
+def conversational_help(language: str) -> str:
+    return _pick(
+        language,
+        "I can help with:\n• invoice extraction and checks\n• payment matching and balances\n• reminders that wait for approval\n• TallyPrime exports\n\nTry PENDING, STATUS, or send an invoice.",
+        "Main help kar sakta hoon:\n• invoice details aur checks\n• payment matching aur baaki balance\n• approval ke baad reminders\n• TallyPrime export\n\nPENDING, STATUS likho ya invoice bhejo.",
+        "मैं मदद कर सकता हूँ:\n• इनवॉइस विवरण और जाँच\n• भुगतान मिलान और बाकी राशि\n• मंज़ूरी के बाद रिमाइंडर\n• TallyPrime एक्सपोर्ट\n\nPENDING, STATUS लिखें या इनवॉइस भेजें।",
+    )
+
+
+def conversational_invoice_prompt(language: str) -> str:
+    return _pick(
+        language,
+        "Send the invoice PDF or image here. I’ll extract the fields, run the checks, and put it in your approval queue.",
+        "Invoice ka PDF ya photo yahin bhejo. Main details nikaal kar checks chalaunga aur approval queue mein rakhunga.",
+        "इनवॉइस की PDF या फोटो यहाँ भेजें। मैं विवरण निकालकर जाँच करूँगा और उसे आपकी मंज़ूरी की सूची में रखूँगा।",
+    )
+
+
+def conversational_unknown(language: str) -> str:
+    return _pick(
+        language,
+        "I can help with an invoice, payment status, a reminder, or a TallyPrime export. Tell me what you’d like to do, or type HELP.",
+        "Main invoice, payment status, reminder ya TallyPrime export mein help kar sakta hoon. Kya karna hai batao, ya HELP likho.",
+        "मैं इनवॉइस, भुगतान स्थिति, रिमाइंडर या TallyPrime एक्सपोर्ट में मदद कर सकता हूँ। आप क्या करना चाहते हैं बताएं या HELP लिखें।",
+    )
+
+
+def answer_supplier_context(context: dict, language: str) -> tuple[str, dict]:
+    """Summarise a supplier from persisted invoice/payment records."""
+    if context.get("ambiguous"):
+        names = ", ".join(context.get("matches", [])[:3])
+        reply = _pick(
+            language,
+            f"I found more than one supplier matching that name: {names}. Which supplier or GSTIN do you mean?",
+            f"Is naam se ek se zyada suppliers mile: {names}. Kaunsa supplier ya GSTIN chahiye?",
+            f"इस नाम से एक से अधिक सप्लायर मिले: {names}। आप किस सप्लायर या GSTIN की बात कर रहे हैं?",
+        )
+        return reply, context
+
+    supplier = context.get("supplier_name") or "that supplier"
+    invoices = context.get("invoices") or []
+    if not invoices:
+        reply = _pick(
+            language,
+            f"I remember {supplier}, but I couldn’t find any invoice history for them yet.",
+            f"{supplier} yaad hai, lekin abhi unka koi invoice history nahi mila.",
+            f"मुझे {supplier} याद है, लेकिन अभी उनका कोई इनवॉइस इतिहास नहीं मिला।",
+        )
+        return reply, context
+
+    lines = []
+    for invoice in invoices[:5]:
+        status = str(invoice.get("status") or "unknown").replace("_", " ")
+        due = invoice.get("amount_due")
+        if due is not None:
+            lines.append(f"• {invoice.get('invoice_number', 'Unknown')} — {status}, {format_inr(due)} due")
+        else:
+            lines.append(f"• {invoice.get('invoice_number', 'Unknown')} — {status}")
+    header = _pick(
+        language,
+        f"I remember {supplier}. Here’s what I found in your records:",
+        f"{supplier} yaad hai. Aapke records mein ye mila:",
+        f"मुझे {supplier} याद है। आपके रिकॉर्ड में यह मिला:",
+    )
+    return "\n".join([header, *lines]), context
+
+
 def answer_unmatched_payments(payments: list[dict], language: str) -> tuple[str, dict]:
     open_items = [
         payment

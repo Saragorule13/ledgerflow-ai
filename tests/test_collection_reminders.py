@@ -201,6 +201,27 @@ def test_records_failed_delivery(deliveries):
     assert deliveries[0][0][:3] == (3, "whatsapp", False)
 
 
+def test_delivers_to_whatsapp_and_email(monkeypatch, deliveries):
+    monkeypatch.setattr(
+        reminders,
+        "get_whatsapp_contacts",
+        lambda: [{"party_name": "Sharma Traders & Co.", "email": "accounts@sharma.example", "status": "active"}],
+    )
+    sent = []
+    result = reminders.deliver_reminder(
+        REMINDER | {"recipient": "919999999999"},
+        True,
+        lambda phone, text: sent.append(("whatsapp", phone, text)) or {"sid": "WA1"},
+        True,
+        lambda email, text: sent.append(("email", email, text)) or {"id": "MAIL1"},
+    )
+
+    assert result["status"] == "sent"
+    assert {item["channel"] for item in result["channels"]} == {"whatsapp", "email"}
+    assert {item[0] for item in sent} == {"whatsapp", "email"}
+    assert deliveries[0][0][1] == "whatsapp,email"
+
+
 def test_approve_route_sends_once_without_graph(monkeypatch):
     calls = {"decided": [], "delivered": 0}
     draft = {"reminder_id": 3, "id": 3, "status": "needs_approval", "reminder_type": "collection", "message": "Hello", "recipient": None, "payer_name": "Sharma Traders & Co.", "amount_due": "11800.00"}
