@@ -148,6 +148,14 @@ function summarize(runId: string | null, status: RunStatus, candidate: InvoiceCa
 
 export type InvoiceFocus = { runId: string; invoiceNumber: string; total: string | null } | null;
 
+export type OutboundReminder = {
+  id: string;
+  at: string;
+  supplier: string;
+  invoiceNumber: string;
+  text: string;
+};
+
 type ChatContextValue = {
   messages: ChatMessage[];
   busy: boolean;
@@ -155,6 +163,7 @@ type ChatContextValue = {
   unread: number;
   language: ChatLanguage;
   focus: InvoiceFocus;
+  outboundReminders: OutboundReminder[];
   hasDemo: boolean;
   setFocus: (focus: InvoiceFocus) => void;
   sendText: (text: string) => Promise<void>;
@@ -185,6 +194,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [unread, setUnread] = useState(0);
   const [language, setLanguage] = useState<ChatLanguage>("english");
   const [focus, setFocus] = useState<InvoiceFocus>(null);
+  const [outboundReminders, setOutboundReminders] = useState<OutboundReminder[]>([]);
   // Identifies this chat to the backend, which keeps TallyPrime setup answers per conversation.
   const [conversationId, setConversationId] = useState(() => newId());
   // True while the backend is asking TallyPrime setup questions: every reply goes to it.
@@ -205,7 +215,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const saved = JSON.parse(raw) as { messages: ChatMessage[]; focus: InvoiceFocus; language: ChatLanguage; conversationId?: string; tallySetup?: boolean };
+        const saved = JSON.parse(raw) as { messages: ChatMessage[]; focus: InvoiceFocus; language: ChatLanguage; conversationId?: string; tallySetup?: boolean; outboundReminders?: OutboundReminder[] };
         // Requests cannot resume after a reload; mark anything in flight as interrupted.
         setMessages(
           saved.messages.map((message) =>
@@ -217,6 +227,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           ),
         );
         setFocus(saved.focus);
+        setOutboundReminders(saved.outboundReminders ?? []);
         setLanguage(saved.language ?? "english");
         if (saved.conversationId) setConversationId(saved.conversationId);
         setTallySetup(Boolean(saved.tallySetup));
@@ -229,8 +240,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated.current) return;
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages, focus, language, conversationId, tallySetup }));
-  }, [messages, focus, language, conversationId, tallySetup]);
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages, focus, language, conversationId, tallySetup, outboundReminders }));
+  }, [messages, focus, language, conversationId, tallySetup, outboundReminders]);
 
   const append = useCallback((...next: ChatMessage[]) => {
     setMessages((current) => [...current, ...next]);
@@ -812,15 +823,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         });
         const whatsappDelivered = delivery?.channel === "whatsapp" || delivery?.channel === "simulator" || delivery?.channels?.some((item) => item.channel === "whatsapp");
         if (whatsappDelivered && result.message) {
-          append({
+          const outbound = {
             id: newId(),
             at: nowIso(),
+            supplier: payer,
+            invoiceNumber: String(result.invoice_number ?? (card && card.kind === "reminder" ? card.invoiceNumber : "Invoice")),
+            text: result.message,
+          };
+          if (delivery?.channel === "simulator") setOutboundReminders((current) => [...current, outbound]);
+          append({
+            id: outbound.id,
+            at: outbound.at,
             from: "agent",
             kind: "text",
             outbound: true,
             delivery: "read",
             language,
-            text: result.message,
+            text: outbound.text,
           });
         }
       } catch (error) {
@@ -883,6 +902,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const reset = useCallback(() => {
     setMessages([]);
+    setOutboundReminders([]);
     setFocus(null);
     setLanguage("english");
     setUnread(0);
@@ -904,6 +924,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       unread,
       language,
       focus,
+      outboundReminders,
       hasDemo: messages.some((message) => message.demo),
       setFocus,
       sendText,
@@ -921,7 +942,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       getFilePreview,
       isActionPending: actions.isPending,
     }),
-    [messages, busy, typing, unread, language, focus, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, cancelReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
+    [messages, busy, typing, unread, language, focus, outboundReminders, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, cancelReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
   );
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

@@ -192,13 +192,36 @@ export function WhatsAppSimulator() {
         live: false,
       };
     });
+    const recipientChats: Conversation[] = [...new Map(chat.outboundReminders.map((reminder) => [reminder.supplier, reminder])).values()].map((reminder) => ({
+      id: `recipient:${reminder.supplier}`,
+      name: reminder.supplier,
+      identifier: "Mock WhatsApp recipient",
+      preview: reminder.text,
+      at: reminder.at,
+      unread: 0,
+      processing: false,
+      status: { label: "Reminder sent", tone: "success" },
+      live: true,
+    }));
     recorded.sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
-    return [simulator, ...recorded];
-  }, [chat.messages, chat.busy, chat.unread, focusRun, runStatus, threads, contacts, seen, active]);
+    return [simulator, ...recipientChats, ...recorded];
+  }, [chat.messages, chat.busy, chat.unread, chat.outboundReminders, focusRun, runStatus, threads, contacts, seen, active]);
 
   const filtered = conversations.filter((conversation) => !listQuery || `${conversation.name} ${conversation.preview}`.toLowerCase().includes(listQuery.toLowerCase()));
   const current = conversations.find((conversation) => conversation.id === active) ?? conversations[0];
   const recordedMessages = active.startsWith("wa:") ? threads.get(active.slice(3)) ?? [] : [];
+  const recipient = active.startsWith("recipient:") ? active.slice("recipient:".length) : null;
+  const recipientMessages = recipient
+    ? chat.outboundReminders.filter((reminder) => reminder.supplier === recipient).map((reminder) => ({
+        id: reminder.id,
+        at: reminder.at,
+        from: "agent" as const,
+        kind: "text" as const,
+        outbound: true,
+        delivery: "read" as const,
+        text: reminder.text,
+      }))
+    : [];
 
   function openConversation(id: string) {
     setActive(id);
@@ -256,6 +279,7 @@ export function WhatsAppSimulator() {
 
   const visibleMessages = search ? chat.messages.filter((message) => previewOf(message).toLowerCase().includes(search.toLowerCase())) : chat.messages;
   const isSimulator = current.id === SIM_ID;
+  const isRecipient = current.id.startsWith("recipient:");
 
   return (
     <div className={`wa-shell ${fullScreen ? "wa-fullscreen" : ""}`} role={fullScreen ? "region" : undefined} aria-label={fullScreen ? "WhatsApp Simulator, full screen" : undefined}>
@@ -420,6 +444,8 @@ export function WhatsAppSimulator() {
                 ))}
                 {chat.typing && <TypingIndicator />}
               </>
+            ) : isRecipient ? (
+              <>{recipientMessages.map((message) => <ChatMessageView key={message.id} message={message} handlers={handlers} highlight={search || undefined} />)}</>
             ) : (
               <RecordedThread messages={recordedMessages} search={search} />
             )}

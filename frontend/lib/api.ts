@@ -150,7 +150,7 @@ export type ReminderDelivery = {
   failures?: { channel: string; recipient: string; error: string }[];
 };
 
-export type ReminderDecision = { status: string; message?: string; delivery?: ReminderDelivery; payer_name?: string; amount_due?: string | null };
+export type ReminderDecision = { status: string; message?: string; invoice_number?: string | null; delivery?: ReminderDelivery; payer_name?: string; amount_due?: string | null };
 
 export type Approval = InvoiceApproval | ReminderApproval;
 
