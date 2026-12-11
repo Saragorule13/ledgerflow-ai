@@ -13,7 +13,10 @@ const nextConfig: NextConfig = {
       {
         source: "/backend/:path*",
         // Read at build time. Set BACKEND_URL (e.g. the Railway domain) before `next build`.
-        destination: `${(process.env.BACKEND_URL || "http://127.0.0.1:8000").replace(/\/+$/, "")}/:path*`,
+        // Keep the deployed demo usable even if the hosting provider's build
+        // environment is missing BACKEND_URL. Local .env.local still overrides
+        // this default when running the dashboard locally.
+        destination: `${(process.env.BACKEND_URL || "https://ledgerflow-ai-production.up.railway.app").replace(/\/+$/, "")}/:path*`,
       },
     ];
   },
