@@ -37,6 +37,7 @@ def test_detects_data_backed_intents():
     assert detect_chat_intent("show unmatched payments") == "unmatched_payments"
     assert detect_chat_intent("iska payment pending hai kya?") == "payment_status"
     assert detect_chat_intent("explain the last held invoice") == "explain_invoice"
+    assert detect_chat_intent("what is the issue with this invoice?") == "explain_invoice"
     assert detect_chat_intent("show today's invoice activity") == "today_activity"
     assert detect_chat_intent("show pending invoices") is None
 

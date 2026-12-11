@@ -8,6 +8,8 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
+from infer.adapters.sie_responder import generate_invoice_reply
+
 ChatIntent = Literal[
     "payment_reminder",
     "unmatched_payments",
@@ -44,7 +46,7 @@ def detect_chat_intent(normalized: str) -> ChatIntent | None:
         return "payment_status"
     if any(
         word in normalized
-        for word in ("explain", "why", "kyun", "kyon", "samjhao", "held", "hold")
+        for word in ("explain", "why", "kyun", "kyon", "samjhao", "issue", "problem", "reason", "error", "what happened", "held", "hold")
     ):
         return "explain_invoice"
     if any(word in normalized for word in ("today", "aaj", "activity")):
@@ -357,7 +359,23 @@ def answer_explain_invoice(run: dict | None, language: str) -> tuple[str, dict]:
         f"{supplier} ka {invoice_number} hold par hai kyunki:",
         f"{supplier} का {invoice_number} इन कारणों से रोका गया है:",
     )
-    return f"{header}\n{reasons}", data
+    fallback = (
+        f"{header}\n{reasons}\n"
+        "I have not posted it to the ledger. Review the duplicate or validation issue, "
+        "then approve it only if you have confirmed it is safe."
+    )
+    return generate_invoice_reply(
+        {
+            "event": "invoice_hold_explanation",
+            "invoice_number": invoice_number,
+            "supplier_name": supplier,
+            "status": run["status"],
+            "failed_rules": failures[:4],
+            "next_action": "review the issue before approving",
+        },
+        language,
+        fallback,
+    ), data
 
 
 def answer_today_activity(

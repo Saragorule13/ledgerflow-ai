@@ -301,6 +301,10 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                 chat_payload["supplier_context"] = supplier_context
                 if supplier_context.get("latest_invoice_number"):
                     chat_payload["invoice_number"] = supplier_context["latest_invoice_number"]
+                if supplier_context.get("latest_run_id"):
+                    chat_payload["run_id"] = supplier_context["latest_run_id"]
+            elif saved_session and saved_session.get("active_run_id"):
+                chat_payload["run_id"] = saved_session["active_run_id"]
             reply, _ = answer_chat_intent(intent, chat_payload, language)
             save_chat_session(
                 conversation_id,
@@ -750,6 +754,10 @@ def simulate_dashboard_chat(payload: dict) -> dict:
             chat_payload["invoice_number"] = supplier_context["latest_invoice_number"]
     if not chat_payload.get("invoice_number") and session and session.get("active_invoice_number"):
         chat_payload["invoice_number"] = session["active_invoice_number"]
+    if not chat_payload.get("run_id") and session and session.get("active_run_id"):
+        chat_payload["run_id"] = session["active_run_id"]
+    if supplier_context and supplier_context.get("latest_run_id"):
+        chat_payload["run_id"] = supplier_context["latest_run_id"]
 
     def remember_session() -> None:
         resolved = supplier_context if supplier_context and not supplier_context.get("ambiguous") else {}
@@ -914,6 +922,7 @@ def resolve_supplier_context(text: str) -> dict | None:
             number.upper(),
             {
                 "invoice_number": number,
+                "run_id": run.get("run_id"),
                 "status": run.get("status"),
                 "total_amount": candidate.get("total_amount"),
                 "amount_received": "0.00",
@@ -935,7 +944,13 @@ def resolve_supplier_context(text: str) -> dict | None:
             continue
 
     ordered = sorted(invoices.values(), key=lambda item: item["invoice_number"], reverse=True)
-    context.update({"invoices": ordered, "latest_invoice_number": ordered[0]["invoice_number"] if ordered else None})
+    context.update(
+        {
+            "invoices": ordered,
+            "latest_invoice_number": ordered[0]["invoice_number"] if ordered else None,
+            "latest_run_id": ordered[0].get("run_id") if ordered else None,
+        }
+    )
     return context
 
 
