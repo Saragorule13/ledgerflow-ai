@@ -48,6 +48,16 @@ def seed() -> None:
                 """,
                 ("NovaCraft Electricals Pvt. Ltd.", "27AAXCN6482B1Z7", "english"),
             )
+            cursor.execute(
+                """
+                INSERT INTO parties (name, gstin, language)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (name) DO UPDATE
+                SET gstin = EXCLUDED.gstin,
+                    language = EXCLUDED.language
+                """,
+                ("Vertex Cable Systems Pvt. Ltd.", "27AAVCV7821L1Z8", "english"),
+            )
         connection.commit()
     print("Seed data inserted.")
 

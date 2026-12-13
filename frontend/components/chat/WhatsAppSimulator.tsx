@@ -192,34 +192,38 @@ export function WhatsAppSimulator() {
         live: false,
       };
     });
-    const recipientChats: Conversation[] = [...new Map(chat.outboundReminders.map((reminder) => [reminder.supplier, reminder])).values()].map((reminder) => ({
-      id: `recipient:${reminder.supplier}`,
-      name: reminder.supplier,
+    const outbound = [...chat.outboundReminders.map((item) => ({ ...item, kind: "reminder" as const })), ...chat.outboundVendorReports.map((item) => ({ ...item, kind: "report" as const }))];
+    const recipientChats: Conversation[] = [...new Map(outbound.map((message) => [message.supplier, message])).values()].map((message) => ({
+      id: `recipient:${message.supplier}`,
+      name: message.supplier,
       identifier: "Mock WhatsApp recipient",
-      preview: reminder.text,
-      at: reminder.at,
+      preview: message.text,
+      at: message.at,
       unread: 0,
       processing: false,
-      status: { label: "Reminder sent", tone: "success" },
+      status: { label: message.kind === "report" ? "Issue reported" : "Reminder sent", tone: "success" },
       live: true,
     }));
     recorded.sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
     return [simulator, ...recipientChats, ...recorded];
-  }, [chat.messages, chat.busy, chat.unread, chat.outboundReminders, focusRun, runStatus, threads, contacts, seen, active]);
+  }, [chat.messages, chat.busy, chat.unread, chat.outboundReminders, chat.outboundVendorReports, focusRun, runStatus, threads, contacts, seen, active]);
 
   const filtered = conversations.filter((conversation) => !listQuery || `${conversation.name} ${conversation.preview}`.toLowerCase().includes(listQuery.toLowerCase()));
   const current = conversations.find((conversation) => conversation.id === active) ?? conversations[0];
   const recordedMessages = active.startsWith("wa:") ? threads.get(active.slice(3)) ?? [] : [];
   const recipient = active.startsWith("recipient:") ? active.slice("recipient:".length) : null;
   const recipientMessages = recipient
-    ? chat.outboundReminders.filter((reminder) => reminder.supplier === recipient).map((reminder) => ({
-        id: reminder.id,
-        at: reminder.at,
+    ? [...chat.outboundReminders.map((item) => ({ ...item, kind: "reminder" as const })), ...chat.outboundVendorReports.map((item) => ({ ...item, kind: "report" as const }))]
+      .filter((message) => message.supplier === recipient)
+      .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
+      .map((message) => ({
+        id: message.id,
+        at: message.at,
         from: "agent" as const,
         kind: "text" as const,
         outbound: true,
         delivery: "read" as const,
-        text: reminder.text,
+        text: message.text,
       }))
     : [];
 

@@ -5,6 +5,7 @@ from infer.chat_intents import (
     answer_payment_status,
     answer_today_activity,
     answer_unmatched_payments,
+    answer_vendor_report,
     detect_chat_intent,
     format_inr,
 )
@@ -40,6 +41,8 @@ def test_detects_data_backed_intents():
     assert detect_chat_intent("what is the issue with this invoice?") == "explain_invoice"
     assert detect_chat_intent("show today's invoice activity") == "today_activity"
     assert detect_chat_intent("show pending invoices") is None
+    assert detect_chat_intent("unko report karo") == "vendor_report"
+    assert detect_chat_intent("tell the vendor about this issue") == "vendor_report"
 
 
 def test_english_words_are_not_detected_as_hinglish():
@@ -104,6 +107,33 @@ def test_explains_failed_rules_for_held_invoice():
 
     assert "Duplicate check: Already exists." in reply
     assert data["failed_rules"] == [{"rule": "Duplicate check", "reason": "Already exists."}]
+
+
+def test_vendor_report_quotes_failed_rule_and_returns_outbound_message():
+    reply, data = answer_vendor_report(
+        {
+            "run_id": "run-vertex",
+            "status": "held",
+            "candidate": {
+                "invoice_number": "VCS-001",
+                "supplier_name": "Vertex Cable Systems",
+            },
+            "rule_results": [
+                {
+                    "rule_name": "invoice_totals",
+                    "status": "hold",
+                    "reason": "Stated total ₹10,620.00 does not match calculated total ₹14,160.00.",
+                }
+            ],
+        },
+        "hinglish",
+    )
+
+    assert "Vertex Cable Systems" in reply
+    assert "hold par" in reply
+    assert data["outbound_message"]["supplier"] == "Vertex Cable Systems"
+    assert "₹10,620.00" in data["outbound_message"]["text"]
+    assert "₹14,160.00" in data["outbound_message"]["text"]
 
 
 def test_today_activity_counts_last_24_hours():

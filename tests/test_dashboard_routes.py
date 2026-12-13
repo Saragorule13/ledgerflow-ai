@@ -99,6 +99,12 @@ def test_simulator_answers_payment_status_from_records(monkeypatch):
     assert "₹6,800.00 remaining" in result["reply"]
 
 
+def test_vendor_registration_accepts_natural_phrasing():
+    assert api.is_vendor_registration_request("add this vendor")
+    assert api.is_vendor_registration_request("register this supplier")
+    assert api.is_vendor_registration_request("isko vendor list mein add karo")
+
+
 def test_supplier_context_overrides_last_invoice_focus(monkeypatch):
     monkeypatch.setattr(
         api,
@@ -142,6 +148,27 @@ def test_supplier_context_overrides_last_invoice_focus(monkeypatch):
     assert context["supplier_name"] == "Sharma Traders & Co."
     assert context["latest_invoice_number"] == "INV-SHARMA-1"
     assert context["invoices"][0]["amount_due"] == "6800.00"
+
+
+def test_supplier_context_does_not_match_on_generic_business_word(monkeypatch):
+    monkeypatch.setattr(
+        api,
+        "list_approval_runs",
+        lambda limit=200: [
+            {
+                "run_id": "demo-run",
+                "status": "held",
+                "candidate": {
+                    "supplier_name": "Demo Supplies Ltd.",
+                    "supplier_gstin": "27AAACD1234A1ZQ",
+                    "invoice_number": "DEMO-1",
+                    "total_amount": "1180.00",
+                },
+            }
+        ],
+    )
+
+    assert api.resolve_supplier_context("BluePeak Office Supplies Pvt. Ltd. GSTIN 27AABCB1234D1Z5") is None
 
 
 def test_simulator_reuses_persisted_supplier_session(monkeypatch):

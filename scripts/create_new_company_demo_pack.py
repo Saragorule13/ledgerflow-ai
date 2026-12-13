@@ -22,7 +22,15 @@ ADDRESS = "18 Orion Industrial Estate, Pune, Maharashtra 411019"
 TAX_RATE = Decimal("18")
 
 
-def build_pdf(number: str, path: Path, subtotal: Decimal, hinglish: bool = False, missing_gstin: bool = False) -> None:
+def build_pdf(
+    number: str,
+    path: Path,
+    subtotal: Decimal,
+    hinglish: bool = False,
+    missing_gstin: bool = False,
+    hsn_code: str = "4820",
+    item_description: str = "Office stationery bundle",
+) -> None:
     styles = getSampleStyleSheet()
     body = styles["BodyText"]
     today = date.today()
@@ -54,7 +62,7 @@ def build_pdf(number: str, path: Path, subtotal: Decimal, hinglish: bool = False
         Spacer(1, 6 * mm),
         Table(
             [[labels["description"], "HSN", labels["quantity"], labels["unit"], "Tax", "Amount"],
-             ["Industrial control kit / Wiring kit", "8544", "12", "1000.00", "18%", f"{subtotal:,.2f}"]],
+             [item_description, hsn_code, "2", f"{subtotal / 2:,.2f}", "18%", f"{subtotal:,.2f}"]],
             colWidths=[65 * mm, 20 * mm, 16 * mm, 25 * mm, 18 * mm, 26 * mm],
             style=TableStyle([
                 ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
@@ -89,26 +97,42 @@ def payment(path: Path, utr: str, payer: str, amount: str, narration: str) -> No
 
 
 def main() -> None:
+    global COMPANY, GSTIN
     parser = argparse.ArgumentParser()
     parser.add_argument("--stamp", default=f"{datetime.now():%m%d%H%M}")
+    parser.add_argument("--company", default=COMPANY)
+    parser.add_argument("--gstin", default=GSTIN)
+    parser.add_argument("--prefix", default="NCE")
+    parser.add_argument("--hsn", default="4820")
+    parser.add_argument("--description", default="Office stationery bundle")
     args = parser.parse_args()
     if not args.stamp.isdigit():
         raise SystemExit("--stamp must contain digits only")
+    COMPANY = args.company
+    GSTIN = args.gstin.upper()
     out = ROOT / "output" / "demo" / f"new_company_{args.stamp}"
     out.mkdir(parents=True, exist_ok=False)
-    invoice_1 = f"NCE-{args.stamp}01"
-    invoice_2 = f"NCE-{args.stamp}02"
-    held_invoice = f"NCE-{args.stamp}03"
-    build_pdf(invoice_1, out / "1_NovaCraft_English_Invoice.pdf", Decimal("12000.00"))
+    invoice_1 = f"{args.prefix}-{args.stamp}01"
+    invoice_2 = f"{args.prefix}-{args.stamp}02"
+    held_invoice = f"{args.prefix}-{args.stamp}03"
+    build_pdf(invoice_1, out / "1_NewVendor_English_Invoice.pdf", Decimal("12000.00"), hsn_code=args.hsn, item_description=args.description)
     photo_source = out / "_photo_source.pdf"
-    build_pdf(invoice_2, photo_source, Decimal("9000.00"), hinglish=True)
-    render_png(photo_source, out / "2_NovaCraft_Hinglish_Invoice.png")
+    build_pdf(invoice_2, photo_source, Decimal("9000.00"), hinglish=True, hsn_code=args.hsn, item_description=args.description)
+    render_png(photo_source, out / "2_NewVendor_Hinglish_Invoice.png")
     photo_source.unlink()
-    payment(out / "3_NovaCraft_Messy_Payment.csv", f"UPI/NCE{args.stamp}01", "NOVACRAFT ELEC.", "6000.00", f"part pay against bill {invoice_1.lower()}")
-    payment(out / "4_NovaCraft_Unclear_Payment.csv", f"UPI/NCE{args.stamp}02", COMPANY, "2500.00", "payment received")
-    build_pdf(held_invoice, out / "5_NovaCraft_Missing_GSTIN.pdf", Decimal("7000.00"), missing_gstin=True)
+    payment(out / "3_NewVendor_Messy_Payment.csv", f"UPI/{args.prefix}{args.stamp}01", COMPANY.upper()[:18], "6000.00", f"part pay against bill {invoice_1.lower()}")
+    payment(out / "4_NewVendor_Unclear_Payment.csv", f"UPI/{args.prefix}{args.stamp}02", COMPANY, "2500.00", "payment received")
+    build_pdf(held_invoice, out / "5_NewVendor_Missing_GSTIN.pdf", Decimal("7000.00"), missing_gstin=True, hsn_code=args.hsn, item_description=args.description)
     (out / "README.md").write_text(
         f"""# New company demo pack\n\nCompany: **{COMPANY}**\nGSTIN: **{GSTIN}**\n\nThis is a completely new supplier, so the first invoice may be held for vendor verification until the company is registered in LedgerFlow.\n\n| File | Purpose | Identifier | Amount |\n|---|---|---|---:|\n| 1_NovaCraft_English_Invoice.pdf | New supplier invoice | {invoice_1} | INR 14,160.00 |\n| 2_NovaCraft_Hinglish_Invoice.png | Photo and Hinglish case | {invoice_2} | INR 10,620.00 |\n| 3_NovaCraft_Messy_Payment.csv | Messy payer and reference | UPI/NCE{args.stamp}01 | INR 6,000.00 |\n| 4_NovaCraft_Unclear_Payment.csv | No invoice reference | UPI/NCE{args.stamp}02 | INR 2,500.00 |\n| 5_NovaCraft_Missing_GSTIN.pdf | Rule-hold case | {held_invoice} | INR 8,260.00 |\n\nUpload the files in order. Ask `What is the issue?` on the missing-GSTIN invoice and `NovaCraft ka payment pending hai?` after the payment CSV.\n""",
+        encoding="utf-8",
+    )
+    readme_path = out / "README.md"
+    readme_path.write_text(
+        readme_path.read_text(encoding="utf-8")
+        .replace("NovaCraft", "NewVendor")
+        .replace("NCE", args.prefix)
+        .replace("NewVendor ka payment pending hai?", f"{COMPANY} ka payment pending hai?"),
         encoding="utf-8",
     )
     print(f"Created demo pack: {out}")

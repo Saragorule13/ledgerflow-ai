@@ -62,12 +62,14 @@ from infer.chat_intents import (
     answer_collection_reminder,
     answer_explain_invoice,
     answer_payment_status,
+    answer_vendor_report,
     answer_supplier_context,
     answer_today_activity,
     answer_unmatched_payments,
     conversational_greeting,
     conversational_help,
     conversational_invoice_prompt,
+    conversational_pending,
     conversational_unknown,
     detect_chat_intent,
 )
@@ -250,11 +252,20 @@ def is_vendor_registration_request(normalized: str) -> bool:
         phrase in normalized
         for phrase in (
             "add vendor",
+            "add this vendor",
+            "add this supplier",
             "register vendor",
+            "register this vendor",
+            "register this supplier",
             "save vendor",
+            "save this vendor",
+            "save this supplier",
             "add supplier",
             "register supplier",
             "naya vendor",
+            "isko add karo",
+            "isko vendor list mein add karo",
+            "vendor ko add karo",
             "vendor add",
             "supplier add",
         )
@@ -793,6 +804,59 @@ def simulate_dashboard_chat(payload: dict) -> dict:
     if not language_hint and session and session.get("language"):
         language = session["language"]
     chat_payload = dict(payload)
+
+    # Keep the dashboard's Vendor Simulator consistent with the live WhatsApp
+    # onboarding flow. Previously START fell through to the generic greeting.
+    try:
+        onboarding = get_whatsapp_onboarding(conversation_id)
+    except Exception:  # simulator chat should remain usable while DB is offline
+        onboarding = None
+    if normalized == "start":
+        save_whatsapp_onboarding(conversation_id, "awaiting_business_name")
+        return {
+            "user_message": text,
+            "reply": "Welcome to LedgerFlow. What is your business name?",
+            "language": language,
+            "intent": "onboarding",
+            "data": {"stage": "awaiting_business_name"},
+        }
+    if onboarding and onboarding["state"] == "awaiting_business_name":
+        save_whatsapp_onboarding(conversation_id, "awaiting_gstin", party_name=text)
+        return {
+            "user_message": text,
+            "reply": "Thanks. Now send your 15-character GSTIN.",
+            "language": language,
+            "intent": "onboarding",
+            "data": {"stage": "awaiting_gstin", "party_name": text},
+        }
+    if onboarding and onboarding["state"] == "awaiting_gstin":
+        gstin = re.sub(r"\s+", "", text).upper()
+        if not re.fullmatch(r"[0-9A-Z]{15}", gstin):
+            return {
+                "user_message": text,
+                "reply": "That GSTIN does not look valid. Please send 15 letters and numbers.",
+                "language": language,
+                "intent": "onboarding",
+                "data": {"stage": "awaiting_gstin", "party_name": onboarding.get("party_name")},
+            }
+        party_name = onboarding.get("party_name") or "Vendor"
+        register_party_from_chat(party_name, gstin, language)
+        delete_whatsapp_onboarding(conversation_id)
+        save_chat_session(
+            conversation_id,
+            {
+                "active_supplier_name": party_name,
+                "active_supplier_gstin": gstin,
+                "language": language,
+            },
+        )
+        return {
+            "user_message": text,
+            "reply": f"You’re connected, {party_name}. Send an invoice image or PDF to start processing.",
+            "language": language,
+            "intent": "onboarding",
+            "data": {"stage": "complete", "party_name": party_name, "gstin": gstin},
+        }
     supplier_context = resolve_supplier_context(text)
     if not supplier_context and session and session.get("active_supplier_name"):
         supplier_context = resolve_supplier_context(session["active_supplier_name"])
@@ -875,27 +939,21 @@ def simulate_dashboard_chat(payload: dict) -> dict:
             "data": data,
         }
     elif normalized in {"pending", "status", "my invoices", "review queue"} or "pending" in normalized or "status" in normalized:
-        if not pending:
-            reply = "Your review queue is clear. Send an invoice image or PDF when ready."
-        else:
-            items = [
-                {
-                    "invoice_number": item.get("candidate", {}).get("invoice_number", "Unknown"),
-                    "supplier": item.get("candidate", {}).get("supplier_name", "Unknown supplier"),
-                    "total_amount": str(item.get("candidate", {}).get("total_amount", "unknown")),
-                    "status": item.get("status"),
-                }
-                for item in pending[:5]
-            ]
-            fallback = "Here are the latest invoices waiting for review:\n" + "\n".join(
-                f"• {item['invoice_number']} — INR {item['total_amount']} ({item['status']})"
-                for item in items
-            )
-            reply = generate_invoice_reply(
-                {"event": "pending_invoice_list", "invoices": items},
-                language,
-                fallback,
-            )
+        items = [
+            {
+                "invoice_number": item.get("candidate", {}).get("invoice_number", "Unknown"),
+                "supplier": item.get("candidate", {}).get("supplier_name", "Unknown supplier"),
+                "total_amount": str(item.get("candidate", {}).get("total_amount", "unknown")),
+                "status": item.get("status"),
+            }
+            for item in pending[:5]
+        ]
+        fallback = conversational_pending(language, items)
+        reply = generate_invoice_reply(
+            {"event": "pending_invoice_list", "invoices": items},
+            language,
+            fallback,
+        )
     elif "invoice" in normalized or "bill" in normalized:
         reply = conversational_invoice_prompt(language)
     else:
@@ -914,6 +972,16 @@ def answer_chat_intent(intent: str, payload: dict, language: str) -> tuple[str, 
             translator=translate_text if enrichments_enabled() else None,
         )
         return answer_collection_reminder(result, language)
+    if intent == "vendor_report":
+        run_id = payload.get("run_id")
+        run = get_approval_run_detail(str(run_id)) if run_id else None
+        if run is None:
+            held = list_approval_runs(status="held", limit=1)
+            run = held[0] if held else None
+        if run is None:
+            pending = get_pending_approval_runs()
+            run = pending[0] if pending else None
+        return answer_vendor_report(run, language)
     if intent == "unmatched_payments":
         return answer_unmatched_payments(list_payments(), language)
     if intent == "payment_status":
@@ -952,6 +1020,21 @@ def resolve_supplier_context(text: str) -> dict | None:
     if not normalized:
         return None
 
+    # Generic business words must not create a false context match. For
+    # example, "BluePeak Office Supplies" must not resolve to an old vendor
+    # named "Demo Supplies Ltd." merely because both contain "supplies".
+    generic_supplier_tokens = {
+        "and", "co", "company", "corp", "corporation", "inc", "industries",
+        "industry", "limited", "llc", "llp", "ltd", "mart", "office",
+        "private", "pvt", "shop", "store", "supplies", "supply", "traders",
+        "trading",
+    }
+    input_tokens = {
+        token
+        for token in normalized.split()
+        if len(token) >= 4 and token not in generic_supplier_tokens
+    }
+
     runs = list_approval_runs(limit=500)
     candidates: dict[str, dict] = {}
     for run in runs:
@@ -960,8 +1043,12 @@ def resolve_supplier_context(text: str) -> dict | None:
         if not name:
             continue
         supplier_normalized = tally_supplier_key(name)
-        supplier_tokens = {token for token in supplier_normalized.split() if len(token) >= 4}
-        if supplier_normalized in normalized or supplier_tokens & set(normalized.split()):
+        supplier_tokens = {
+            token
+            for token in supplier_normalized.split()
+            if len(token) >= 4 and token not in generic_supplier_tokens
+        }
+        if supplier_normalized in normalized or supplier_tokens & input_tokens:
             candidates.setdefault(
                 supplier_normalized,
                 {"supplier_name": name, "supplier_gstin": candidate.get("supplier_gstin"), "runs": []},

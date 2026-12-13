@@ -12,6 +12,7 @@ from infer.adapters.sie_responder import generate_invoice_reply
 
 ChatIntent = Literal[
     "payment_reminder",
+    "vendor_report",
     "unmatched_payments",
     "payment_status",
     "explain_invoice",
@@ -37,6 +38,30 @@ def detect_chat_intent(normalized: str) -> ChatIntent | None:
     # Checked first: "send a payment reminder" must not read as a status question.
     if any(word in normalized for word in ("remind", "yaad dila", "follow up", "follow-up", "chase", "tagada")):
         return "payment_reminder"
+    if any(
+        phrase in normalized
+        for phrase in (
+            "report this",
+            "report the issue",
+            "report issue",
+            "tell the vendor",
+            "tell the supplier",
+            "notify the vendor",
+            "notify the supplier",
+            "inform the vendor",
+            "inform the supplier",
+            "send this to the vendor",
+            "send this to the supplier",
+            "unko report",
+            "unko bata",
+            "vendor ko bata",
+            "supplier ko bata",
+            "vendor ko message",
+            "supplier ko message",
+            "ye issue unko",
+        )
+    ):
+        return "vendor_report"
     if "unmatched" in normalized or "match nahi" in normalized or "not matched" in normalized:
         return "unmatched_payments"
     if any(
@@ -134,10 +159,39 @@ def conversational_invoice_prompt(language: str) -> str:
 def conversational_unknown(language: str) -> str:
     return _pick(
         language,
-        "I can help with an invoice, payment status, a reminder, or a TallyPrime export. Tell me what you’d like to do, or type HELP.",
-        "Main invoice, payment status, reminder ya TallyPrime export mein help kar sakta hoon. Kya karna hai batao, ya HELP likho.",
-        "मैं इनवॉइस, भुगतान स्थिति, रिमाइंडर या TallyPrime एक्सपोर्ट में मदद कर सकता हूँ। आप क्या करना चाहते हैं बताएं या HELP लिखें।",
+        "I’m here. You can send an invoice or payment CSV, ask what is still pending, check a supplier, or prepare a reminder. What would you like to do?",
+        "Haan, main yahin hoon. Invoice ya payment CSV bhejo, pending amount poochho, supplier check karo, ya reminder prepare karwao. Kya karna hai?",
+        "जी, मैं मदद के लिए यहाँ हूँ। इनवॉइस या भुगतान CSV भेजें, बकाया पूछें, सप्लायर जाँचें या रिमाइंडर तैयार करें। आप क्या करना चाहेंगे?",
     )
+
+
+def conversational_pending(language: str, items: list[dict]) -> str:
+    """Explain the review queue naturally while keeping records unchanged."""
+    if not items:
+        return _pick(
+            language,
+            "Your review queue is clear. Send an invoice image or PDF whenever you’re ready.",
+            "Aapki review queue clear hai. Jab ready ho, invoice ka photo ya PDF bhej do.",
+            "आपकी समीक्षा सूची खाली है। जब तैयार हों, इनवॉइस की फोटो या PDF भेजें।",
+        )
+
+    lines = "\n".join(
+        f"• {item['invoice_number']} — {item['supplier']} — {format_inr(item['total_amount'])}"
+        for item in items
+    )
+    header = _pick(
+        language,
+        "Here’s what is waiting for your review:",
+        "Ye invoices aapke review ka wait kar rahe hain:",
+        "ये इनवॉइस आपकी समीक्षा का इंतज़ार कर रहे हैं:",
+    )
+    footer = _pick(
+        language,
+        "Open the approval queue when you’re ready.",
+        "Ready ho to approval queue khol lo.",
+        "तैयार हों तो approval queue खोलें।",
+    )
+    return "\n".join((header, lines, footer))
 
 
 def answer_supplier_context(context: dict, language: str) -> tuple[str, dict]:
@@ -376,6 +430,60 @@ def answer_explain_invoice(run: dict | None, language: str) -> tuple[str, dict]:
         language,
         fallback,
     ), data
+
+
+def answer_vendor_report(run: dict | None, language: str) -> tuple[str, dict]:
+    """Draft a factual discrepancy report for the mock vendor conversation.
+
+    This is deliberately rule-backed: the vendor message may quote failed
+    checks, but it must never invent a corrected amount or claim that the
+    invoice was posted.
+    """
+    if run is None:
+        return _pick(
+            language,
+            "I can report an invoice issue once an invoice is active in this chat. Please upload or open the held invoice first.",
+            "Pehle is chat mein held invoice upload ya open karo, phir main issue vendor ko report kar dunga.",
+            "पहले इस चैट में रोका गया इनवॉइस अपलोड या खोलें, फिर मैं सप्लायर को समस्या बता दूँगा।",
+        ), {"outbound_message": None}
+
+    candidate = run.get("candidate") or {}
+    failures = failed_rules(run.get("rule_results") or [])
+    supplier = str(candidate.get("supplier_name") or candidate.get("supplier") or "the supplier")
+    invoice_number = str(candidate.get("invoice_number") or "this invoice")
+    if not failures:
+        return _pick(
+            language,
+            f"I couldn't find a failed check for {invoice_number}, so I haven't sent a report.",
+            f"{invoice_number} ke liye koi failed check nahi mila, isliye report nahi bheji.",
+            f"{invoice_number} के लिए कोई असफल जाँच नहीं मिली, इसलिए रिपोर्ट नहीं भेजी।",
+        ), {"run_id": run.get("run_id"), "outbound_message": None}
+
+    reasons = [item["reason"] for item in failures[:3] if item.get("reason")]
+    issue_text = " ".join(reasons)
+    message = _pick(
+        language,
+        f"Hello {supplier}, we found an issue in invoice {invoice_number}: {issue_text} Please verify the correct details and send a corrected invoice.",
+        f"Namaste {supplier}, invoice {invoice_number} mein issue mila: {issue_text} Kripya sahi details verify karke corrected invoice bhej dijiye.",
+        f"नमस्ते {supplier}, इनवॉइस {invoice_number} में समस्या मिली: {issue_text} कृपया सही विवरण जाँचकर संशोधित इनवॉइस भेजें।",
+    )
+    owner_reply = _pick(
+        language,
+        f"I reported the issue in {invoice_number} to {supplier}. The exact validation finding is now visible in the mock vendor chat. The invoice remains on hold; nothing was posted.",
+        f"Maine {invoice_number} ka issue {supplier} ko report kar diya. Exact validation finding mock vendor chat mein dikh raha hai. Invoice hold par hi hai; kuch post nahi hua.",
+        f"मैंने {invoice_number} की समस्या {supplier} को बता दी है। पूरी जाँच mock vendor chat में दिख रही है। इनवॉइस अभी भी रोका गया है; कुछ भी पोस्ट नहीं किया गया।",
+    )
+    return owner_reply, {
+        "run_id": run.get("run_id"),
+        "invoice_number": invoice_number,
+        "supplier_name": supplier,
+        "failed_rules": failures,
+        "outbound_message": {
+            "supplier": supplier,
+            "invoice_number": invoice_number,
+            "text": message,
+        },
+    }
 
 
 def answer_today_activity(

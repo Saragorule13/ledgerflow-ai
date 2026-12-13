@@ -4856,6 +4856,23 @@ a.timeline-link:hover {
   min-width: 0;
 }
 
+.tally-source-panel {
+  min-width: 0;
+}
+
+.tally-source-preview {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #111827;
+  color: #d1fae5;
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+}
+
 .mapping-list {
   display: grid;
   gap: 8px;

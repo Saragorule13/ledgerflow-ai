@@ -156,6 +156,14 @@ export type OutboundReminder = {
   text: string;
 };
 
+export type OutboundVendorReport = {
+  id: string;
+  at: string;
+  supplier: string;
+  invoiceNumber: string;
+  text: string;
+};
+
 type ChatContextValue = {
   messages: ChatMessage[];
   busy: boolean;
@@ -164,6 +172,7 @@ type ChatContextValue = {
   language: ChatLanguage;
   focus: InvoiceFocus;
   outboundReminders: OutboundReminder[];
+  outboundVendorReports: OutboundVendorReport[];
   hasDemo: boolean;
   setFocus: (focus: InvoiceFocus) => void;
   sendText: (text: string) => Promise<void>;
@@ -195,6 +204,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<ChatLanguage>("english");
   const [focus, setFocus] = useState<InvoiceFocus>(null);
   const [outboundReminders, setOutboundReminders] = useState<OutboundReminder[]>([]);
+  const [outboundVendorReports, setOutboundVendorReports] = useState<OutboundVendorReport[]>([]);
   // Identifies this chat to the backend, which keeps TallyPrime setup answers per conversation.
   const [conversationId, setConversationId] = useState(() => newId());
   // True while the backend is asking TallyPrime setup questions: every reply goes to it.
@@ -215,7 +225,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const saved = JSON.parse(raw) as { messages: ChatMessage[]; focus: InvoiceFocus; language: ChatLanguage; conversationId?: string; tallySetup?: boolean; outboundReminders?: OutboundReminder[] };
+        const saved = JSON.parse(raw) as { messages: ChatMessage[]; focus: InvoiceFocus; language: ChatLanguage; conversationId?: string; tallySetup?: boolean; outboundReminders?: OutboundReminder[]; outboundVendorReports?: OutboundVendorReport[] };
         // Requests cannot resume after a reload; mark anything in flight as interrupted.
         setMessages(
           saved.messages.map((message) =>
@@ -228,6 +238,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         );
         setFocus(saved.focus);
         setOutboundReminders(saved.outboundReminders ?? []);
+        setOutboundVendorReports(saved.outboundVendorReports ?? []);
         setLanguage(saved.language ?? "english");
         if (saved.conversationId) setConversationId(saved.conversationId);
         setTallySetup(Boolean(saved.tallySetup));
@@ -240,8 +251,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hydrated.current) return;
-    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages, focus, language, conversationId, tallySetup, outboundReminders }));
-  }, [messages, focus, language, conversationId, tallySetup, outboundReminders]);
+    window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ messages, focus, language, conversationId, tallySetup, outboundReminders, outboundVendorReports }));
+  }, [messages, focus, language, conversationId, tallySetup, outboundReminders, outboundVendorReports]);
 
   const append = useCallback((...next: ChatMessage[]) => {
     setMessages((current) => [...current, ...next]);
@@ -292,6 +303,29 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (reply.intent === "tally_setup" && reply.data?.status === "saved") void refresh(["audit"]);
         const next: ChatMessage[] = [{ id: newId(), at: nowIso(), from: "agent", kind: "text", text: reply.reply, language: reply.language }];
         const data = reply.data ?? {};
+        if (reply.intent === "vendor_report") {
+          const outbound = data.outbound_message as Record<string, unknown> | null | undefined;
+          if (outbound && typeof outbound.supplier === "string" && typeof outbound.text === "string") {
+            const report: OutboundVendorReport = {
+              id: newId(),
+              at: nowIso(),
+              supplier: outbound.supplier,
+              invoiceNumber: String(outbound.invoice_number ?? data.invoice_number ?? "Invoice"),
+              text: outbound.text,
+            };
+            setOutboundVendorReports((current) => [...current, report]);
+            next.push({
+              id: report.id,
+              at: report.at,
+              from: "agent",
+              kind: "text",
+              outbound: true,
+              delivery: "read",
+              language: reply.language,
+              text: report.text,
+            });
+          }
+        }
         if (reply.intent === "payment_reminder") {
           const reminder = data.reminder as Record<string, unknown> | null | undefined;
           const drafted = (data.status === "draft_created" || data.status === "existing_draft") && reminder && typeof reminder.reminder_id === "number";
@@ -903,6 +937,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const reset = useCallback(() => {
     setMessages([]);
     setOutboundReminders([]);
+    setOutboundVendorReports([]);
     setFocus(null);
     setLanguage("english");
     setUnread(0);
@@ -925,6 +960,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       language,
       focus,
       outboundReminders,
+      outboundVendorReports,
       hasDemo: messages.some((message) => message.demo),
       setFocus,
       sendText,
@@ -942,7 +978,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       getFilePreview,
       isActionPending: actions.isPending,
     }),
-    [messages, busy, typing, unread, language, focus, outboundReminders, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, cancelReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
+    [messages, busy, typing, unread, language, focus, outboundReminders, outboundVendorReports, sendText, sendFile, simulatePayment, approveInvoice, rejectInvoice, approveReminder, cancelReminder, exportToTally, retry, loadDemo, reset, setViewing, getFilePreview, actions.isPending],
   );
 
   return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;

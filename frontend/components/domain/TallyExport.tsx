@@ -87,6 +87,8 @@ export function LedgerEntriesTable({ entries }: { entries: TallyExport["summary"
 export function TallyExportDetails({ exportId }: { exportId: number }) {
   const [record, setRecord] = useState<TallyExport | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [source, setSource] = useState<string | null>(null);
+  const [sourceError, setSourceError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +100,21 @@ export function TallyExportDetails({ exportId }: { exportId: number }) {
       cancelled = true;
     };
   }, [exportId]);
+
+  useEffect(() => {
+    if (!record) return;
+    let cancelled = false;
+    fetch(tallyDownloadUrl(record.export_id))
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Could not load the ${record.format.toUpperCase()} file.`);
+        return response.text();
+      })
+      .then((text) => !cancelled && setSource(text))
+      .catch((caught) => !cancelled && setSourceError(errorMessage(caught)));
+    return () => {
+      cancelled = true;
+    };
+  }, [record]);
 
   if (error) return <ErrorState message={error} />;
   if (!record) return <LoadingSkeleton variant="detail" />;
@@ -155,6 +172,13 @@ export function TallyExportDetails({ exportId }: { exportId: number }) {
       <section className="panel">
         <h4 className="panel-title">Ledger mapping</h4>
         <MappingTable mapping={summary.mapping} />
+      </section>
+      <section className="panel tally-source-panel">
+        <div className="panel-title-row">
+          <h4 className="panel-title">Generated {record.format.toUpperCase()} preview</h4>
+          <span className="muted small">Read-only export content</span>
+        </div>
+        {sourceError ? <InlineNotice tone="danger">{sourceError}</InlineNotice> : source ? <pre className="tally-source-preview"><code>{source}</code></pre> : <LoadingSkeleton variant="detail" />}
       </section>
       <p className="muted small mono">SHA-256 {record.sha256}</p>
     </div>

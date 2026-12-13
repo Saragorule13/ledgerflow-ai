@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import argparse
 from datetime import date, datetime
 from pathlib import Path
 
@@ -15,7 +16,6 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "output" / "demo" / f"multilingual_{date.today().isoformat()}"
 SUPPLIER = "Sharma Traders & Co."
 GSTIN = "27AABCU9603R1ZM"
 SUBTOTAL = 10000
@@ -39,15 +39,15 @@ def build_invoice(number: str, path: Path, hinglish: bool) -> None:
 
     labels = {
         "invoice": "INVOICE / BILL" if hinglish else "INVOICE",
-        "number": "Invoice Number / Bill No." if hinglish else "Invoice Number",
-        "date": "Invoice Date / Bill Date" if hinglish else "Invoice Date",
-        "description": "Description / Varnan" if hinglish else "Description",
-        "quantity": "Qty / Matra" if hinglish else "Quantity",
-        "unit_price": "Unit Price / Dar" if hinglish else "Unit Price",
-        "tax": "Tax / GST" if hinglish else "Tax",
-        "amount": "Amount / Rakam" if hinglish else "Amount",
-        "subtotal": "Subtotal / Kul Rakam" if hinglish else "Subtotal",
-        "total": "Total / Kul Yog" if hinglish else "Total",
+        "number": "Bill No." if hinglish else "Invoice Number",
+        "date": "Bill Date" if hinglish else "Invoice Date",
+        "description": "Varnan" if hinglish else "Description",
+        "quantity": "Qty" if hinglish else "Quantity",
+        "unit_price": "Rate" if hinglish else "Unit Price",
+        "tax": "GST" if hinglish else "Tax",
+        "amount": "Rakam" if hinglish else "Amount",
+        "subtotal": "Kul Rakam" if hinglish else "Subtotal",
+        "total": "Kul Yog" if hinglish else "Total",
     }
     story = [
         Paragraph("DEMO - NOT A REAL TAX INVOICE", title),
@@ -81,7 +81,7 @@ def build_invoice(number: str, path: Path, hinglish: bool) -> None:
         Table(
             [
                 [labels["description"], "HSN", labels["quantity"], labels["unit_price"], labels["tax"], labels["amount"]],
-                ["Office stationery bundle / Stationery samaan", "4820", "20", "500.00", "18%", "10,000.00"],
+                ["Office stationery", "4820", "20", "500.00", "18%", "10,000.00"],
             ],
             colWidths=[65 * mm, 20 * mm, 16 * mm, 25 * mm, 18 * mm, 26 * mm],
             style=TableStyle(
@@ -175,27 +175,33 @@ def build_edge_payment(number: str, path: Path, amount: str, narration: str, utr
 
 
 def main() -> None:
-    OUTPUT.mkdir(parents=True, exist_ok=True)
-    suffix = datetime.now().strftime("%m%d%H%M%S")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--stamp", default=datetime.now().strftime("%m%d%H%M%S"))
+    args = parser.parse_args()
+    if not args.stamp.isdigit():
+        raise SystemExit("--stamp must contain digits only")
+    output = ROOT / "output" / "demo" / f"sharma_only_{args.stamp}"
+    output.mkdir(parents=True, exist_ok=False)
+    suffix = args.stamp
     english_number = f"INV-{suffix}-EN"
     hinglish_number = f"INV-{suffix}-HI"
 
-    english_pdf = OUTPUT / "Invoice_English_Unique.pdf"
-    hinglish_pdf = OUTPUT / "Invoice_Hinglish_Unique.pdf"
+    english_pdf = output / "Invoice_English_Unique.pdf"
+    hinglish_pdf = output / "Invoice_Hinglish_Unique.pdf"
     build_invoice(english_number, english_pdf, hinglish=False)
     build_invoice(hinglish_number, hinglish_pdf, hinglish=True)
-    render_png(english_pdf, OUTPUT / "Invoice_English_Unique.png")
-    render_png(hinglish_pdf, OUTPUT / "Invoice_Hinglish_Unique.png")
-    build_payment(english_number, OUTPUT / "Payment_English_Unique.csv", hinglish=False)
-    build_payment(hinglish_number, OUTPUT / "Payment_Hinglish_Unique.csv", hinglish=True)
+    render_png(english_pdf, output / "Invoice_English_Unique.png")
+    render_png(hinglish_pdf, output / "Invoice_Hinglish_Unique.png")
+    build_payment(english_number, output / "Payment_English_Unique.csv", hinglish=False)
+    build_payment(hinglish_number, output / "Payment_Hinglish_Unique.csv", hinglish=True)
 
-    build_missing_field_invoice(english_number.replace("-EN", "-MISSING-GSTIN"), OUTPUT / "Invoice_Missing_GSTIN.pdf", "gstin")
-    build_missing_field_invoice(hinglish_number.replace("-HI", "-MISSING-TOTAL"), OUTPUT / "Invoice_Missing_Total.pdf", "total")
-    build_edge_payment("INV-9999999", OUTPUT / "Payment_Unmatched_Wrong_Invoice.csv", "5000.00", "part payment for invoice INV-9999999", "UNMATCHED")
-    build_edge_payment(english_number, OUTPUT / "Payment_Overpayment.csv", "15000.00", f"payment for invoice {english_number}", "OVERPAY")
-    build_edge_payment(english_number, OUTPUT / "Payment_Ambiguous_No_Reference.csv", "5000.00", "payment received", "AMBIGUOUS")
+    build_missing_field_invoice(english_number.replace("-EN", "-MISSING-GSTIN"), output / "Invoice_Missing_GSTIN.pdf", "gstin")
+    build_missing_field_invoice(hinglish_number.replace("-HI", "-MISSING-TOTAL"), output / "Invoice_Missing_Total.pdf", "total")
+    build_edge_payment("INV-9999999", output / "Payment_Unmatched_Wrong_Invoice.csv", "5000.00", "part payment for invoice INV-9999999", "UNMATCHED")
+    build_edge_payment(english_number, output / "Payment_Overpayment.csv", "15000.00", f"payment for invoice {english_number}", "OVERPAY")
+    build_edge_payment(english_number, output / "Payment_Ambiguous_No_Reference.csv", "5000.00", "payment received", "AMBIGUOUS")
 
-    (OUTPUT / "README.md").write_text(
+    (output / "README.md").write_text(
         f"# Multilingual LedgerFlow demo\n\n"
         f"English invoice: `{english_number}` and `Payment_English_Unique.csv`.\n"
         f"Hinglish invoice: `{hinglish_number}` and `Payment_Hinglish_Unique.csv`.\n\n"
@@ -203,7 +209,7 @@ def main() -> None:
         "Edge cases: `Invoice_Missing_GSTIN.pdf`, `Invoice_Missing_Total.pdf`, `Payment_Unmatched_Wrong_Invoice.csv`, `Payment_Overpayment.csv`, and `Payment_Ambiguous_No_Reference.csv`.\n",
         encoding="utf-8",
     )
-    print(f"Created: {OUTPUT.resolve()}")
+    print(f"Created: {output.resolve()}")
     print(f"English invoice number: {english_number}")
     print(f"Hinglish invoice number: {hinglish_number}")
 
