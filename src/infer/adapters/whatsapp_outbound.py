@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Literal
@@ -49,6 +50,36 @@ def build_approval_message(
             },
         },
     }
+
+
+_TEXT_APPROVAL = re.compile(
+    r"^(approve|reject)\s+((?:invoice|reminder)-[A-Za-z0-9_-]+)$",
+    re.IGNORECASE,
+)
+
+
+def build_text_approval_prompt(approval_id: str, summary: str) -> str:
+    """Build a Cloud API-safe approval prompt (text, no interactive buttons)."""
+    guard = validate_outgoing_message(summary)
+    if guard.status == "hold":
+        raise WhatsAppOutboundError(guard.reason)
+    return (
+        f"{summary}\n\n"
+        f'Reply "APPROVE {approval_id}" or "REJECT {approval_id}".'
+    )
+
+
+def parse_text_approval(
+    text: str,
+) -> tuple[str, Literal["approve", "reject"]] | None:
+    """Parse a text approval reply like `APPROVE invoice-<run_id>`."""
+    match = _TEXT_APPROVAL.match((text or "").strip())
+    if match is None:
+        return None
+    decision: Literal["approve", "reject"] = (
+        "approve" if match.group(1).casefold() == "approve" else "reject"
+    )
+    return match.group(2), decision
 
 
 def build_text_message(recipient: str, text: str) -> dict[str, Any]:

@@ -1,0 +1,83 @@
+# Local-only Evolution API stack for the official WhatsApp Cloud API relay.
+#
+# Usage:
+#   $env:EVOLUTION_API_KEY="<long-random>"
+#   $env:LEDGERFLOW_WEBHOOK_URL="https://<backend-tunnel>/webhook/evolution/<EVOLUTION_WEBHOOK_SECRET>"
+#   $env:META_VERIFY_TOKEN="<same token configured in the Meta app>"
+#   docker compose -f docker-compose.evolution.yml up -d
+#
+# Pinned to v2.3.7 on purpose: v2.4.0+ requires first-boot activation against the
+# Evolution Foundation licensing server. Move to the activation flow deliberately.
+#
+# v2.3.7 stores Instance.token as varchar(255); Meta Cloud API tokens are longer,
+# which makes /instance/create fail with a Setting_instanceId_fkey error. After the
+# first boot, run once (and again after `down -v`):
+#   docker exec -i infer-evolution-postgres-1 psql -U evolution -d evolution < scripts/evolution_token_fix.sql
+services:
+  evolution-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: evolution
+      POSTGRES_DB: evolution
+    volumes:
+      - evolution_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  evolution-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - evolution_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.7
+    depends_on:
+      evolution-postgres:
+        condition: service_healthy
+      evolution-redis:
+        condition: service_healthy
+    # Bind to loopback only. Meta reaches it through a tunnel.
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      AUTHENTICATION_API_KEY: ${EVOLUTION_API_KEY:?set EVOLUTION_API_KEY}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:evolution@evolution-postgres:5432/evolution
+      DATABASE_CONNECTION_CLIENT_NAME: evolution
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "true"
+      CACHE_REDIS_ENABLED: "true"
+      CACHE_REDIS_URI: redis://evolution-redis:6379/6
+      CACHE_REDIS_PREFIX_KEY: evolution
+      CACHE_LOCAL_ENABLED: "false"
+      WA_BUSINESS_TOKEN_WEBHOOK: ${META_VERIFY_TOKEN:?set META_VERIFY_TOKEN}
+      WEBHOOK_GLOBAL_ENABLED: "true"
+      WEBHOOK_GLOBAL_URL: ${LEDGERFLOW_WEBHOOK_URL:?set LEDGERFLOW_WEBHOOK_URL}
+      WEBHOOK_EVENTS_MESSAGES_UPSERT: "true"
+      WEBHOOK_EVENTS_CONNECTION_UPDATE: "true"
+      WEBHOOK_EVENTS_QRCODE_UPDATED: "true"
+      LOG_LEVEL: INFO
+      LOG_COLOR: "false"
+    volumes:
+      - evolution_instances:/evolution/instances
+    restart: unless-stopped
+
+volumes:
+  evolution_pg:
+  evolution_redis:
+  evolution_instances:

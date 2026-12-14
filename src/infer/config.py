@@ -30,6 +30,17 @@ class Settings(BaseSettings):
     twilio_webhook_url: str | None = None
     twilio_content_sid: str | None = None
     twilio_template_variables: bool = False
+    # Evolution API relays the official WhatsApp Cloud API. Set
+    # WHATSAPP_PROVIDER=evolution to use it instead of talking to Meta directly.
+    evolution_base_url: str = "http://localhost:8080"
+    evolution_api_key: str | None = None
+    evolution_instance: str = "ledgerflow"
+    evolution_webhook_secret: str | None = None
+    # WAHA is the unofficial fallback (WhatsApp Web protocol). Demo only.
+    waha_base_url: str = "http://localhost:3000"
+    waha_api_key: str | None = None
+    waha_session: str = "default"
+    waha_webhook_secret: str | None = None
     email_send_enabled: bool = False
     smtp_host: str | None = None
     smtp_port: int = 587

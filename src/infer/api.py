@@ -22,6 +22,13 @@ from starlette.concurrency import run_in_threadpool
 
 from infer.adapters.fake_extractor import extract_invoice
 from infer.adapters.email import send_email
+from infer.adapters.evolution_whatsapp import (
+    download_evolution_media,
+    evolution_media_key,
+    parse_evolution_event,
+    send_evolution_text,
+    verify_evolution_secret,
+)
 from infer.adapters.file_upload import (
     UploadValidationError,
     store_upload,
@@ -49,12 +56,20 @@ from infer.adapters.twilio_whatsapp import (
     verify_twilio_signature,
 )
 from infer.adapters.voice_notes import VoiceNoteError, normalize_voice_note
+from infer.adapters.waha_whatsapp import (
+    download_waha_media,
+    parse_waha_event,
+    send_waha_text,
+    verify_waha_secret,
+)
 from infer.adapters.whatsapp import parse_meta_message, verify_meta_signature
 from infer.adapters.whatsapp_media import WhatsAppMediaError, download_meta_media
 from infer.adapters.whatsapp_outbound import (
     WhatsAppOutboundError,
+    build_text_approval_prompt,
     build_text_message,
     parse_approval_reply,
+    parse_text_approval,
     send_meta_message,
 )
 from infer.adapters.whatsapp_routing import route_inbound_message
@@ -159,6 +174,11 @@ from infer.tally.setup_chat import t as tally_setup_text
 from infer.tally.setup_service import handle_tally_setup_text
 
 settings = get_settings()
+logging.getLogger("infer").setLevel(logging.INFO)
+if not logging.getLogger("infer").handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    logging.getLogger("infer").addHandler(_handler)
 logger = logging.getLogger(__name__)
 SEEN_WHATSAPP_MESSAGE_IDS: set[str] = set()
 WHATSAPP_INBOUND_QUEUE: list[dict] = []
@@ -201,6 +221,40 @@ def send_whatsapp_text(
             recipient,
             response.get("sid"),
         )
+        if inbound_message_id:
+            update_whatsapp_message(inbound_message_id, "replied", response_text=text)
+        return response
+
+    if settings.whatsapp_provider == "evolution":
+        if not (
+            settings.evolution_base_url
+            and settings.evolution_api_key
+            and settings.evolution_instance
+        ):
+            raise WhatsAppOutboundError("Evolution WhatsApp configuration is incomplete.")
+        response = send_evolution_text(
+            settings.evolution_base_url,
+            settings.evolution_api_key,
+            settings.evolution_instance,
+            recipient,
+            text,
+        )
+        logger.info("Evolution accepted WhatsApp message: recipient=%s", recipient)
+        if inbound_message_id:
+            update_whatsapp_message(inbound_message_id, "replied", response_text=text)
+        return response
+
+    if settings.whatsapp_provider == "waha":
+        if not (settings.waha_base_url and settings.waha_session):
+            raise WhatsAppOutboundError("WAHA WhatsApp configuration is incomplete.")
+        response = send_waha_text(
+            settings.waha_base_url,
+            settings.waha_api_key,
+            settings.waha_session,
+            recipient,
+            text,
+        )
+        logger.info("WAHA accepted WhatsApp message: recipient=%s", recipient)
         if inbound_message_id:
             update_whatsapp_message(inbound_message_id, "replied", response_text=text)
         return response
@@ -303,6 +357,45 @@ def register_vendor_from_run(run_id: str | None, language: str) -> tuple[str, di
     return reply, {"status": "registered", "supplier_name": name, "gstin": gstin, "run_id": run_id, "remaining_checks": failed[:3]}
 
 
+def resolve_whatsapp_approval(approval_id: str, decision: str) -> str:
+    """Apply a text approval/rejection and return the reply for WhatsApp."""
+    if approval_id.startswith("reminder-"):
+        try:
+            reminder_id = int(approval_id.removeprefix("reminder-"))
+        except ValueError:
+            return "That reminder ID looks invalid."
+        try:
+            result = (
+                approve_reminder(reminder_id)
+                if decision == "approve"
+                else reject_reminder(reminder_id)
+            )
+        except HTTPException as error:
+            return f"I couldn't update that reminder: {error.detail}"
+        invoice = result.get("invoice_number") or "the invoice"
+        if decision == "approve":
+            return f"Reminder approved for {invoice}. Status: {result.get('status')}."
+        return f"Reminder for {invoice} rejected."
+
+    if approval_id.startswith("invoice-"):
+        run_id = approval_id.removeprefix("invoice-")
+        try:
+            result = (
+                approve_fake_invoice(run_id)
+                if decision == "approve"
+                else reject_fake_invoice(run_id)
+            )
+        except HTTPException as error:
+            return f"I couldn't update that invoice: {error.detail}"
+        candidate = result.get("candidate") or {}
+        label = candidate.get("invoice_number") or run_id
+        if decision == "approve":
+            return f"Invoice {label} approved and posted to the ledger."
+        return f"Invoice {label} rejected."
+
+    return "That approval ID is not supported. Use the ID from the approval prompt."
+
+
 def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
     text = (message.text or "").strip()
     normalized = text.casefold()
@@ -317,12 +410,16 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
             if approval.get("sender_id") in {None, message.sender_id}
         ]
 
+        approval = parse_text_approval(text)
         setup = (
             handle_tally_setup_text(f"whatsapp:{_phone_digits(message.sender_id)}", text, f"whatsapp:{message.sender_id}")
-            if is_whatsapp_admin(message.sender_id)
+            if approval is None and is_whatsapp_admin(message.sender_id)
             else None
         )
-        if setup is not None:
+        if approval is not None:
+            approval_id, decision = approval
+            reply = resolve_whatsapp_approval(approval_id, decision)
+        elif setup is not None:
             reply = setup["reply"]
         elif is_tally_setup_request(text):
             reply = tally_setup_text(detect_reply_language(text), "owner_only")
@@ -540,6 +637,12 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
 
     if provider == "twilio":
         provider_ready = bool(settings.twilio_account_sid and settings.twilio_auth_token)
+    elif provider == "evolution":
+        provider_ready = bool(
+            settings.evolution_base_url and settings.evolution_api_key
+        )
+    elif provider == "waha":
+        provider_ready = bool(settings.waha_base_url)
     else:
         provider_ready = bool(settings.whatsapp_access_token)
     if not provider_ready:
@@ -571,6 +674,22 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
                 message.media_id,
                 settings.twilio_account_sid,
                 settings.twilio_auth_token,
+                destination,
+            )
+        elif provider == "evolution":
+            media_path = download_evolution_media(
+                settings.evolution_base_url,
+                settings.evolution_api_key or "",
+                settings.evolution_instance,
+                queued.get("media_key") or {},
+                destination,
+            )
+        elif provider == "waha":
+            media_path = download_waha_media(
+                settings.waha_base_url,
+                settings.waha_api_key,
+                settings.waha_session,
+                message.media_id or "",
                 destination,
             )
         else:
@@ -757,6 +876,85 @@ async def receive_twilio_whatsapp_webhook(
     queued_message = message.model_dump(mode="json")
     queued_message["processing_status"] = "queued"
     queued_message["provider"] = "twilio"
+    WHATSAPP_INBOUND_QUEUE.append(queued_message)
+    route = route_inbound_message(message)
+    save_whatsapp_message(queued_message, route)
+    if settings.whatsapp_auto_process:
+        background_tasks.add_task(process_whatsapp_message, message)
+    return {
+        "status": "accepted",
+        "message": message.model_dump(mode="json"),
+        "route": route,
+    }
+
+
+@app.post("/webhook/evolution/{secret}")
+async def receive_evolution_webhook(
+    secret: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    """Receive normalized events from a WHATSAPP-BUSINESS Evolution instance."""
+    if not verify_evolution_secret(secret, settings.evolution_webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid Evolution webhook secret")
+
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    message = parse_evolution_event(payload)
+    if message is None:
+        return {"status": "ignored"}
+
+    if message.message_id in SEEN_WHATSAPP_MESSAGE_IDS:
+        return {"status": "duplicate", "message_id": message.message_id}
+
+    SEEN_WHATSAPP_MESSAGE_IDS.add(message.message_id)
+    queued_message = message.model_dump(mode="json")
+    queued_message["processing_status"] = "queued"
+    queued_message["provider"] = "evolution"
+    media_key = evolution_media_key(payload)
+    if media_key is not None:
+        queued_message["media_key"] = media_key
+    WHATSAPP_INBOUND_QUEUE.append(queued_message)
+    route = route_inbound_message(message)
+    save_whatsapp_message(queued_message, route)
+    if settings.whatsapp_auto_process:
+        background_tasks.add_task(process_whatsapp_message, message)
+    return {
+        "status": "accepted",
+        "message": message.model_dump(mode="json"),
+        "route": route,
+    }
+
+
+@app.post("/webhook/waha/{secret}")
+async def receive_waha_webhook(
+    secret: str,
+    request: Request,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    """Receive events from a self-hosted WAHA instance (unofficial fallback)."""
+    if not verify_waha_secret(secret, settings.waha_webhook_secret):
+        raise HTTPException(status_code=401, detail="Invalid WAHA webhook secret")
+
+    try:
+        payload = await request.json()
+    except (json.JSONDecodeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+    message = parse_waha_event(payload)
+    if message is None:
+        return {"status": "ignored"}
+
+    if message.message_id in SEEN_WHATSAPP_MESSAGE_IDS:
+        return {"status": "duplicate", "message_id": message.message_id}
+
+    SEEN_WHATSAPP_MESSAGE_IDS.add(message.message_id)
+    queued_message = message.model_dump(mode="json")
+    queued_message["processing_status"] = "queued"
+    queued_message["provider"] = "waha"
     WHATSAPP_INBOUND_QUEUE.append(queued_message)
     route = route_inbound_message(message)
     save_whatsapp_message(queued_message, route)
@@ -1653,6 +1851,18 @@ def process_invoice_upload(
             },
             {"configurable": {"thread_id": run_id}},
         )
+
+    if run_status == "needs_approval" and sender_id:
+        summary = (
+            f"Invoice {candidate.invoice_number} from {candidate.supplier_name} "
+            f"for INR {candidate.total_amount} is ready for approval."
+        )
+        try:
+            prompt = build_text_approval_prompt(f"invoice-{run_id}", summary)
+        except WhatsAppOutboundError:
+            prompt = None
+        if prompt:
+            safe_send_whatsapp_text(sender_id, prompt)
 
     return {
         "run_id": run_id,
