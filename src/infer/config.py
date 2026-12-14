@@ -7,9 +7,26 @@ class Settings(BaseSettings):
     app_env: str = "local"
     app_name: str = "infer"
     api_key: str | None = None
+    # Privacy / data lifecycle. Balanced enables SIE privacy models on minimized
+    # text; strict disables optional SIE enrichments; off is the demo escape hatch.
+    privacy_mode: str = "balanced"
+    privacy_master_key: str | None = None
+    privacy_key_version: str = "v1"
+    privacy_encryption_enabled: bool = False
+    privacy_media_retention_days: int = 30
+    privacy_message_retention_days: int = 180
+    privacy_audit_retention_days: int = 2555
+    privacy_dlp_enabled: bool = True
+    privacy_redact_logs: bool = True
+    dashboard_username: str = "operator"
+    dashboard_password: str | None = None
+    trusted_hosts: str = "localhost,127.0.0.1,testserver"
+    api_docs_enabled: bool = False
     # Unlocks the dashboard demo routes (WhatsApp Simulator chat, archive demo
     # runs) outside APP_ENV=local. The API key check still applies.
     demo_endpoints_enabled: bool = False
+    # Generate the TallyPrime voucher automatically when an invoice is approved.
+    tally_auto_export: bool = False
     database_url: str = "postgresql://infer:infer_dev@localhost:5432/infer"
     api_host: str = "127.0.0.1"
     api_port: int = 8000

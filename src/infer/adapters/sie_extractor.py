@@ -1,8 +1,8 @@
 import base64
 import json
-from pathlib import Path
 
 from infer.adapters.sie_client import CORE_PROVISION_TIMEOUT_S, call_sie, model
+from infer.privacy.media import read_media
 from infer.schemas.invoice import InvoiceCandidate, LineItem
 
 SIE_MODEL = model("extraction")
@@ -19,9 +19,15 @@ EXTRACTION_SCHEMA = {
         "invoice_number": {"type": "string"},
         "invoice_date": {"type": "string"},
         "subtotal": {"type": "string"},
+        "discount_amount": {"type": "string"},
+        "freight_amount": {"type": "string"},
+        "other_charges_amount": {"type": "string"},
+        "cess_amount": {"type": "string"},
         "tax_amount": {"type": "string"},
         "total_amount": {"type": "string"},
         "currency": {"type": "string"},
+        "place_of_supply": {"type": "string"},
+        "reverse_charge": {"type": "boolean"},
         "confidence": {
             "type": "number",
             "minimum": 0,
@@ -61,9 +67,15 @@ EXTRACTION_SCHEMA = {
         "invoice_number",
         "invoice_date",
         "subtotal",
+        "discount_amount",
+        "freight_amount",
+        "other_charges_amount",
+        "cess_amount",
         "tax_amount",
         "total_amount",
         "currency",
+        "place_of_supply",
+        "reverse_charge",
         "confidence",
         "line_items",
     ],
@@ -97,7 +109,7 @@ def extract_invoice_with_sie(
             "SIE image extraction currently supports photos only."
         )
 
-    image_bytes = Path(normalized_input.storage_path).read_bytes()
+    image_bytes = read_media(normalized_input.storage_path)
     image_base64 = base64.b64encode(image_bytes).decode("ascii")
 
     instruction = (
@@ -105,6 +117,11 @@ def extract_invoice_with_sie(
         "Return only the JSON object. "
         "Use strings for money and quantity values. "
         "Use an empty string when an HSN code is not visible. "
+        "discount_amount, freight_amount, other_charges_amount and cess_amount "
+        "are separate from subtotal; use 0 when the invoice does not show them. "
+        "tax_amount is GST only; put CESS in cess_amount. "
+        "reverse_charge is true only when the invoice says RCM or reverse charge. "
+        "place_of_supply is the state name or two-digit code when shown. "
         "Write invoice_date as YYYY-MM-DD."
     )
 
@@ -186,8 +203,14 @@ def extract_invoice_with_sie(
         invoice_number=fields["invoice_number"],
         invoice_date=fields["invoice_date"],
         subtotal=_clean_number(fields["subtotal"]),
+        discount_amount=_clean_number(fields.get("discount_amount") or "0") or "0",
+        freight_amount=_clean_number(fields.get("freight_amount") or "0") or "0",
+        other_charges_amount=_clean_number(fields.get("other_charges_amount") or "0") or "0",
+        cess_amount=_clean_number(fields.get("cess_amount") or "0") or "0",
         tax_amount=_clean_number(fields["tax_amount"]),
         total_amount=_clean_number(fields["total_amount"]),
+        place_of_supply=fields.get("place_of_supply") or None,
+        reverse_charge=bool(fields.get("reverse_charge")),
         currency=fields["currency"],
         line_items=line_items,
         confidence=fields["confidence"],

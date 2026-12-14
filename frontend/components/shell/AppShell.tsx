@@ -23,6 +23,7 @@ function useNav(): NavItem[] {
     { href: "/invoices", label: "Invoices", icon: "invoice" },
     { href: "/payments", label: "Payments", icon: "payments" },
     { href: "/vendors", label: "Vendors", icon: "vendors" },
+    { href: "/reports", label: "Reports", icon: "trend" },
     { href: "/audit", label: "Audit Trail", icon: "audit" },
     { href: "/settings", label: "Settings", icon: "settings" },
   ];

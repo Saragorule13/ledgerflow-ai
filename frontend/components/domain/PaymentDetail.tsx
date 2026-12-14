@@ -9,6 +9,7 @@ import { Icon } from "../ui/Icon";
 import { KeyValue } from "../ui/Layout";
 import { ReminderActions } from "./ApprovalActions";
 import { PaymentBalance, PaymentStateBadge } from "./Tables";
+import { PaymentTallyExportPanel } from "./TallyExport";
 
 export function PaymentDetail({ payment }: { payment: PaymentView }) {
   const { reminders, paymentViews, runs } = useData();
@@ -107,6 +108,10 @@ export function PaymentDetail({ payment }: { payment: PaymentView }) {
             <p className="muted small">This reminder was {payment.reminder_status ?? "decided"}. The decision is in the audit trail.</p>
           )}
         </section>
+      )}
+
+      {(payment.state === "matched" || payment.state === "partial" || payment.state === "overpaid") && (
+        <PaymentTallyExportPanel paymentId={payment.payment_id} />
       )}
     </div>
   );

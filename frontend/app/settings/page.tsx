@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { TallyMappingSettings } from "../../components/domain/TallyExport";
 import { StatusBadge } from "../../components/ui/Badges";
 import { ConfirmationDialog } from "../../components/ui/Dialogs";
+import { InlineNotice } from "../../components/ui/Feedback";
 import { Icon } from "../../components/ui/Icon";
-import { Card, PageHeader } from "../../components/ui/Layout";
+import { Card, KeyValue, PageHeader } from "../../components/ui/Layout";
 import { useToast } from "../../components/ui/Toast";
-import { api } from "../../lib/api";
+import { api, errorMessage, type PrivacyStatus } from "../../lib/api";
 import { useChat } from "../../lib/chat";
 import { POLL_INTERVAL_MS, useData, type ResourceKey } from "../../lib/data";
 import { formatRelative } from "../../lib/format";
@@ -22,6 +23,47 @@ const ENDPOINTS: { key: ResourceKey; route: string; purpose: string }[] = [
   { key: "inbox", route: "GET /dev/whatsapp/inbox", purpose: "Recorded WhatsApp messages" },
   { key: "contacts", route: "GET /dev/whatsapp/contacts", purpose: "Connected WhatsApp vendors" },
 ];
+
+function PrivacyCard() {
+  const [status, setStatus] = useState<PrivacyStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .privacyStatus()
+      .then((value) => !cancelled && setStatus(value))
+      .catch((caught) => !cancelled && setError(errorMessage(caught)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <Card title="Privacy and integrity" subtitle="Retention, encryption, and the tamper-evident audit chain">
+      {error && <InlineNotice tone="danger">{error}</InlineNotice>}
+      {status ? (
+        <>
+          <dl className="kv-grid">
+            <KeyValue label="Privacy mode">{status.mode}</KeyValue>
+            <KeyValue label="Data encryption">{status.encryption_enabled ? `On (${status.key_version})` : "Off"}</KeyValue>
+            <KeyValue label="Media retention">{status.media_retention_days} days</KeyValue>
+            <KeyValue label="Chat text retention">{status.message_retention_days} days</KeyValue>
+            <KeyValue label="Audit retention">{status.audit_retention_days} days</KeyValue>
+            <KeyValue label="Outbound DLP">{status.dlp_enabled ? "On" : "Off"}</KeyValue>
+          </dl>
+          <InlineNotice tone={status.audit_chain.valid ? "info" : "danger"}>
+            {status.audit_chain.valid
+              ? `Audit chain valid · ${status.audit_chain.checked ?? 0} checked · ${status.audit_chain.legacy ?? 0} legacy`
+              : `Audit chain check failed${status.audit_chain.first_invalid ? ` at event ${status.audit_chain.first_invalid}` : ""}. Review before trusting the trail.`}
+          </InlineNotice>
+        </>
+      ) : (
+        !error && <p className="muted small">Loading privacy status…</p>
+      )}
+    </Card>
+  );
+}
 
 export default function SettingsPage() {
   const data = useData();
@@ -80,8 +122,10 @@ export default function SettingsPage() {
             </div>
           </Card>
 
+          <PrivacyCard />
+
           <Card title="Operator" subtitle="Authentication">
-            <p className="muted small">This backend has no sign-in. Approvals are recorded as the dashboard operator. Add authentication before exposing it beyond localhost.</p>
+            <p className="muted small">Approvals are recorded as the dashboard operator. Set DASHBOARD_USERNAME and DASHBOARD_PASSWORD to require HTTP Basic auth in front of the dashboard, and keep the backend API key set outside localhost.</p>
           </Card>
         </div>
       </div>

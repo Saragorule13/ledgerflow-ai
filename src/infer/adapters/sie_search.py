@@ -44,6 +44,13 @@ def _embed(texts: list[str], is_query: bool) -> list[np.ndarray] | None:
     return [_cache[(embedding_model, is_query, text)] for text in texts]
 
 
+def embed_texts(texts: list[str], is_query: bool = False) -> list[np.ndarray] | None:
+    """Return dense normalized embeddings, or None when SIE is unavailable."""
+    if not texts:
+        return []
+    return _embed(texts, is_query)
+
+
 def similarity_scores(query: str, candidates: list[str]) -> dict[str, float] | None:
     """Cosine similarity of ``query`` to each candidate, or None when SIE is unavailable."""
     if not query.strip() or not candidates:

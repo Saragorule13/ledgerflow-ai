@@ -5,10 +5,26 @@ from xml.etree import ElementTree
 import pytest
 
 from infer.tally.eligibility import check_export_eligibility
-from infer.tally.export import VoucherBuildError, build_voucher_plan, generate_export
+from infer.tally.export import (
+    VoucherBuildError,
+    build_voucher_plan,
+    generate_batch_export,
+    generate_export,
+)
 from infer.tally.mapping import resolve_mapping, supplier_key, tax_ledger_name
+from infer.tally.masters import generate_masters
+from infer.tally.stock_items import resolve_stock_items
 
 COMPANY = {"company_name": "Demo Retail Pvt Ltd", "company_gstin": "27AABCD1234E1Z5"}
+
+STOCK_ITEMS = {
+    "office stationery bundle": {
+        "stock_item_name": "A4 Paper Rim",
+        "unit": "Nos",
+        "godown": "Main Location",
+        "hsn_code": "4820",
+    }
+}
 
 
 def candidate(**overrides):
@@ -162,6 +178,8 @@ def test_routes_block_unapproved_and_serve_stored_files(monkeypatch):
 
     stored = {}
     monkeypatch.setattr(service, "get_approval_run_detail", lambda run_id: run())
+    monkeypatch.setattr(service, "list_tally_exports", lambda run_id: [])
+    monkeypatch.setattr(service, "batch_exports_for_run", lambda run_id: [])
     monkeypatch.setattr(service, "create_tally_export", lambda run_id, export: stored.update(run_id=run_id, export=export) or {"export_id": 5, "file_name": export.file_name})
     created = api.create_tally_export_file("run-1", {"format": "xml"})
     assert created["export_id"] == 5 and stored["export"].format == "xml"
@@ -185,6 +203,55 @@ def test_routes_block_unapproved_and_serve_stored_files(monkeypatch):
     assert bad_format.value.status_code == 400
 
 
+def test_reexport_is_blocked_unless_forced(monkeypatch):
+    from fastapi import HTTPException
+
+    from infer import api
+    from infer.tally import service
+
+    monkeypatch.setattr(service, "get_approval_run_detail", lambda run_id: run())
+    monkeypatch.setattr(service, "get_tally_settings", lambda: COMPANY)
+    monkeypatch.setattr(service, "get_tally_supplier_ledger", lambda key: None)
+    monkeypatch.setattr(service, "list_tally_exports", lambda run_id: [{"export_id": 1}])
+    monkeypatch.setattr(service, "batch_exports_for_run", lambda run_id: [])
+    monkeypatch.setattr(
+        service,
+        "create_tally_export",
+        lambda run_id, export: {"export_id": 2, "file_name": export.file_name},
+    )
+
+    with pytest.raises(HTTPException) as duplicate:
+        api.create_tally_export_file("run-1", {"format": "xml"})
+    assert duplicate.value.status_code == 409
+    assert duplicate.value.detail["exports"] == [{"export_id": 1}]
+
+    forced = api.create_tally_export_file("run-1", {"format": "xml", "force": True})
+    assert forced["export_id"] == 2
+
+
+def test_individual_export_is_blocked_when_run_is_already_in_a_batch(monkeypatch):
+    from fastapi import HTTPException
+
+    from infer import api
+    from infer.tally import service
+
+    monkeypatch.setattr(service, "get_approval_run_detail", lambda run_id: run())
+    monkeypatch.setattr(service, "get_tally_settings", lambda: COMPANY)
+    monkeypatch.setattr(service, "get_tally_supplier_ledger", lambda key: None)
+    monkeypatch.setattr(service, "list_tally_exports", lambda run_id: [])
+    monkeypatch.setattr(
+        service,
+        "batch_exports_for_run",
+        lambda run_id: [{"batch_export_id": 3, "file_name": "batch.xml"}],
+    )
+
+    with pytest.raises(HTTPException) as blocked:
+        api.create_tally_export_file("run-1", {"format": "xml"})
+
+    assert blocked.value.status_code == 409
+    assert blocked.value.detail["exports"][0]["batch_export_id"] == 3
+
+
 def test_json_export_is_marked_experimental():
     generated = generate_export(eligible_invoice(), mapping(), "run-1", "json")
     body = json.loads(generated.content)
@@ -193,6 +260,182 @@ def test_json_export_is_marked_experimental():
     assert voucher["metadata"]["vchtype"] == "Purchase"
     assert sum(Decimal(entry["amount"]) for entry in voucher["ledgerentries"]) == 0
     assert generated.summary["experimental"] is True
+
+
+# --- inventory mode and companion masters ---------------------------------------------
+
+
+def test_stock_item_mapping_merges_global_and_supplier():
+    rows = [
+        {"supplier_key": "", "item_key": "a4 paper", "stock_item_name": "A4 Paper", "unit": "Nos"},
+        {"supplier_key": "sharma traders and co", "item_key": "a4 paper", "stock_item_name": "Sharma A4", "unit": "Rim"},
+        {"supplier_key": "gupta wholesale", "item_key": "a4 paper", "stock_item_name": "Gupta A4", "unit": "Nos"},
+    ]
+
+    assert resolve_stock_items(rows, "sharma traders and co")["a4 paper"]["stock_item_name"] == "Sharma A4"
+    assert resolve_stock_items(rows, "someone else")["a4 paper"]["stock_item_name"] == "A4 Paper"
+
+
+def test_inventory_voucher_updates_stock_and_balances():
+    plan = build_voucher_plan(eligible_invoice(), mapping(), "run-1", STOCK_ITEMS)
+
+    assert plan.inventory_mode is True
+    assert plan.inventory_lines[0].stock_item == "A4 Paper Rim"
+    assert plan.inventory_lines[0].amount == Decimal("-10000.00")
+    assert plan.balance() == 0
+    assert not [line for line in plan.lines if line.role == "purchase"]
+
+
+def test_partial_stock_mapping_falls_back_to_accounting():
+    from infer.schemas.invoice import InvoiceCandidate
+
+    invoice = InvoiceCandidate.model_validate(
+        candidate(
+            subtotal="11000.00",
+            tax_amount="1980.00",
+            total_amount="12980.00",
+            line_items=[
+                {"description": "Office stationery bundle", "quantity": "20", "unit_price": "500.00", "tax_rate": "18", "hsn_code": "4820", "confidence": 0.97},
+                {"description": "Printer paper", "quantity": "1", "unit_price": "1000.00", "tax_rate": "18", "hsn_code": "4802", "confidence": 0.97},
+            ],
+        )
+    )
+    plan = build_voucher_plan(invoice, mapping(), "run-1", STOCK_ITEMS)
+
+    assert plan.inventory_mode is False
+    assert plan.inventory_lines == []
+    assert len([line for line in plan.lines if line.role == "purchase"]) == 2
+    assert plan.balance() == 0
+
+
+def test_inventory_xml_contains_stock_allocations():
+    generated = generate_export(eligible_invoice(), mapping(), "run-1", "xml", STOCK_ITEMS)
+    root = ElementTree.fromstring(generated.content.split("?>", 1)[1])
+    inventory = root.find("BODY/DATA/TALLYMESSAGE/VOUCHER/ALLINVENTORYENTRIES.LIST")
+
+    assert inventory is not None
+    assert inventory.findtext("STOCKITEMNAME") == "A4 Paper Rim"
+    assert inventory.findtext("RATE") == "500.00/Nos"
+    assert inventory.findtext("ACTUALQTY") == "20 Nos"
+    assert inventory.findtext("ACCOUNTINGALLOCATIONS.LIST/LEDGERNAME") == "Purchase"
+    assert generated.summary["inventory_mode"] is True
+    assert generated.summary["unmapped_items"] == []
+
+
+def test_inventory_json_contains_stock_entries():
+    generated = generate_export(eligible_invoice(), mapping(), "run-1", "json", STOCK_ITEMS)
+    voucher = json.loads(generated.content)["tallymessage"][0]
+
+    assert voucher["inventoryentries"][0]["stockitemname"] == "A4 Paper Rim"
+    assert voucher["inventoryentries"][0]["accountingallocations"][0]["ledgername"] == "Purchase"
+
+
+def test_masters_file_creates_ledgers_and_stock_items():
+    plan = build_voucher_plan(eligible_invoice(), mapping(), "run-1", STOCK_ITEMS)
+    document = generate_masters(plan, eligible_invoice())
+    root = ElementTree.fromstring(document.content.split("?>", 1)[1])
+    ledgers = {
+        ledger.findtext("NAME"): ledger.findtext("PARENT")
+        for ledger in root.findall("BODY/IMPORTDATA/REQUESTDATA/TALLYMESSAGE/LEDGER")
+    }
+    stock = root.find("BODY/IMPORTDATA/REQUESTDATA/TALLYMESSAGE/STOCKITEM")
+
+    assert ledgers["Sharma Traders & Co."] == "Sundry Creditors"
+    assert ledgers["Purchase"] == "Purchase Accounts"
+    assert ledgers["CGST 9%"] == "Duties & Taxes"
+    assert stock is not None
+    assert stock.findtext("NAME") == "A4 Paper Rim"
+    assert stock.findtext("BASEUNITS") == "Nos"
+
+
+# --- batch export ---------------------------------------------------------------------
+
+
+def test_batch_xml_contains_multiple_vouchers():
+    first = eligible_invoice()
+    second = eligible_invoice(run(invoice_number="INV-1043"))
+    batch = generate_batch_export(
+        [
+            (build_voucher_plan(first, mapping(), "run-1"), first),
+            (build_voucher_plan(second, mapping(), "run-2"), second),
+        ],
+        "xml",
+        ["run-1", "run-2"],
+    )
+    root = ElementTree.fromstring(batch.content.split("?>", 1)[1])
+    vouchers = root.findall("BODY/DATA/TALLYMESSAGE/VOUCHER")
+
+    assert len(vouchers) == 2
+    for voucher in vouchers:
+        amounts = [
+            Decimal(entry.findtext("AMOUNT"))
+            for entry in voucher.findall("LEDGERENTRIES.LIST")
+        ]
+        assert sum(amounts) == 0
+    assert batch.summary["vouchers"] == 2
+    assert batch.summary["total_amount"] == "23600.00"
+
+
+def test_batch_json_contains_multiple_vouchers():
+    first = eligible_invoice()
+    second = eligible_invoice(run(invoice_number="INV-1043"))
+    batch = generate_batch_export(
+        [
+            (build_voucher_plan(first, mapping(), "run-1"), first),
+            (build_voucher_plan(second, mapping(), "run-2"), second),
+        ],
+        "json",
+        ["run-1", "run-2"],
+    )
+    body = json.loads(batch.content)
+
+    assert len(body["tallymessage"]) == 2
+    assert body["_ledgerflow"]["vouchers"] == 2
+
+
+def test_batch_export_skips_ineligible_and_already_exported(monkeypatch):
+    from infer.tally import service
+
+    monkeypatch.setattr(
+        service,
+        "list_approval_runs",
+        lambda status=None, limit=200: [
+            {"run_id": "r-ok"},
+            {"run_id": "r-held"},
+            {"run_id": "r-done"},
+        ],
+    )
+
+    def detail(run_id):
+        record = run(status="held", ledger_status=None) if run_id == "r-held" else run()
+        return {**record, "run_id": run_id}
+
+    monkeypatch.setattr(service, "get_approval_run_detail", detail)
+    monkeypatch.setattr(service, "get_tally_settings", lambda: COMPANY)
+    monkeypatch.setattr(service, "get_tally_supplier_ledger", lambda key: None)
+    monkeypatch.setattr(service, "list_tally_stock_items", list)
+    monkeypatch.setattr(
+        service,
+        "list_tally_exports",
+        lambda run_id: [{"export_id": 9}] if run_id == "r-done" else [],
+    )
+    monkeypatch.setattr(service, "batch_exports_for_run", lambda run_id: [])
+    stored = {}
+    monkeypatch.setattr(
+        service,
+        "create_tally_batch_export",
+        lambda generated, skipped: stored.update(generated=generated, skipped=skipped)
+        or {"batch_export_id": 1, "file_name": generated.file_name},
+    )
+
+    result = service.create_batch_export()
+    reasons = {item["run_id"]: item["reason"] for item in result["skipped"]}
+
+    assert [item["run_id"] for item in result["exported"]] == ["r-ok"]
+    assert "held" in reasons["r-held"].lower()
+    assert "Already exported" in reasons["r-done"]
+    assert stored["generated"].summary["vouchers"] == 1
+    assert result["warnings"]
 
 
 # --- the product rule: no voucher unless approved and valid -----------------------------------
@@ -237,3 +480,26 @@ def test_override_with_recorded_reason_allows_export_with_warning():
     result = check_export_eligibility(record, mapping())
     assert result.eligible, result.blockers
     assert any("overrode" in warning for warning in result.warnings)
+
+
+def test_multiple_rates_require_a_rate_placeholder():
+    record = run(
+        subtotal="2000.00",
+        tax_amount="300.00",
+        total_amount="2300.00",
+        line_items=[
+            {"description": "Office stationery bundle", "quantity": "1", "unit_price": "1000.00", "tax_rate": "18", "hsn_code": "4820", "confidence": 0.97},
+            {"description": "Ruled registers", "quantity": "1", "unit_price": "1000.00", "tax_rate": "12", "hsn_code": "4820", "confidence": 0.97},
+        ],
+    )
+    settings = COMPANY | {"cgst_ledger": "Input CGST", "sgst_ledger": "Input SGST"}
+
+    blocked = check_export_eligibility(record, mapping(settings=settings))
+    assert not blocked.eligible
+    assert any("placeholder" in blocker for blocker in blocked.blockers)
+
+    fixed = check_export_eligibility(
+        record,
+        mapping(settings=COMPANY | {"cgst_ledger": "Input CGST {rate}%", "sgst_ledger": "Input SGST {rate}%"}),
+    )
+    assert fixed.eligible, fixed.blockers

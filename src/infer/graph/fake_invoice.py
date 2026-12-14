@@ -6,7 +6,7 @@ from langgraph.types import interrupt
 from psycopg.errors import UniqueViolation
 from psycopg.types.json import Json
 
-from infer.database import get_connection
+from infer.database import get_connection, insert_audit_event
 
 
 class InvoiceState(TypedDict, total=False):
@@ -74,22 +74,11 @@ def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
                     f"Invoice run {state['run_id']} has already been posted."
                 )
 
-            cursor.execute(
-                """
-                INSERT INTO audit_events (run_id, event_type, payload)
-                VALUES (%s, %s, %s)
-                """,
-                (
-                    state["run_id"],
-                    "invoice_posted",
-                    Json(
-                        {
-                            "invoice_id": invoice_row[0]
-                            if invoice_row
-                            else None
-                        }
-                    ),
-                ),
+            insert_audit_event(
+                state["run_id"],
+                "invoice_posted",
+                {"invoice_id": invoice_row[0] if invoice_row else None},
+                cursor=cursor,
             )
 
             # Keep the approval and ledger state in the same transaction.

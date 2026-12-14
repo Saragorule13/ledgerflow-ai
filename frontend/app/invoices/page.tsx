@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { InvoiceTable, LedgerTable } from "../../components/domain/Tables";
+import { TallyBatchExportPanel } from "../../components/domain/TallyExport";
 import { useUpload } from "../../components/upload/UploadModal";
 import { EmptyState, ErrorState, InlineNotice, LoadingSkeleton } from "../../components/ui/Feedback";
 import { Icon } from "../../components/ui/Icon";
@@ -84,6 +85,7 @@ export default function InvoicesPage() {
           <LedgerTable invoices={ledger} />
         )}
       </Card>
+      <TallyBatchExportPanel />
     </div>
   );
 }

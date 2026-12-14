@@ -194,7 +194,7 @@ export default function OverviewPage() {
           {status.loading ? <LoadingSkeleton rows={4} /> : activity.length === 0 ? <EmptyState compact icon="audit" title="No activity yet" /> : <ActivityTimeline entries={activity.map((item) => ({ id: item.id, at: item.at, title: item.title, detail: item.detail, tone: item.tone, href: item.href }))} />}
         </Card>
 
-        <Card title="Vendor activity" subtitle="Most recent first" action={<Link className="text-link small" href="/vendors">All vendors</Link>}>
+        <Card title="Vendor activity" subtitle="Most recent first" action={<span className="action-group"><Link className="text-link small" href="/reports">Reports</Link><Link className="text-link small" href="/vendors">All vendors</Link></span>}>
           {status.loading ? (
             <LoadingSkeleton rows={4} />
           ) : vendors.length === 0 ? (

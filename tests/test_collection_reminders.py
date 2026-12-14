@@ -238,7 +238,7 @@ def test_approve_route_sends_once_without_graph(monkeypatch):
             raise ValueError("Reminder is missing or is no longer pending")
         calls["decided"].append(status)
 
-    def deliver(reminder, enabled, sender):
+    def deliver(reminder, enabled, sender, *args, **kwargs):
         calls["delivered"] += 1
         return {"status": "sent", "channel": "simulator", "recipient": reminder["payer_name"]}
 

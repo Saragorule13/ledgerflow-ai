@@ -1,12 +1,14 @@
+import hashlib
 import json
 import logging
 import re
 import secrets
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from uuid import uuid4
 
+import psycopg
 from fastapi import (
     BackgroundTasks,
     FastAPI,
@@ -19,8 +21,8 @@ from fastapi import (
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from langgraph.types import Command
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from infer.adapters.fake_extractor import extract_invoice
 from infer.adapters.email import send_email
 from infer.adapters.evolution_whatsapp import (
     download_evolution_media,
@@ -29,6 +31,7 @@ from infer.adapters.evolution_whatsapp import (
     send_evolution_text,
     verify_evolution_secret,
 )
+from infer.adapters.fake_extractor import extract_invoice
 from infer.adapters.file_upload import (
     UploadValidationError,
     store_upload,
@@ -36,7 +39,7 @@ from infer.adapters.file_upload import (
 from infer.adapters.payment_csv import PaymentCsvValidationError, parse_payment_csv
 from infer.adapters.pdf_renderer import render_pdf_pages
 from infer.adapters.sie_classify import classify_blocked_itc
-from infer.adapters.sie_client import SIEUnavailableError, enrichments_enabled
+from infer.adapters.sie_client import SIEUnavailableError, enrichments_enabled, model
 from infer.adapters.sie_entities import invoice_references
 from infer.adapters.sie_extractor import extract_invoice_with_sie
 from infer.adapters.sie_guard import check_inbound_safety
@@ -46,7 +49,7 @@ from infer.adapters.sie_hsn_reranker import (
 from infer.adapters.sie_ocr import document_text as ocr_document_text
 from infer.adapters.sie_pii import redact_text
 from infer.adapters.sie_responder import generate_invoice_reply
-from infer.adapters.sie_search import similarity_scores
+from infer.adapters.sie_search import embed_texts, similarity_scores
 from infer.adapters.sie_transcriber import TranscriptionError, transcribe_voice_note
 from infer.adapters.sie_translate import translate as translate_text
 from infer.adapters.twilio_whatsapp import (
@@ -77,21 +80,25 @@ from infer.chat_intents import (
     answer_collection_reminder,
     answer_explain_invoice,
     answer_payment_status,
-    answer_vendor_report,
+    answer_period_report,
     answer_supplier_context,
     answer_today_activity,
     answer_unmatched_payments,
+    answer_vendor_report,
     conversational_greeting,
     conversational_help,
     conversational_invoice_prompt,
     conversational_pending,
     conversational_unknown,
     detect_chat_intent,
+    localize,
 )
+from infer.chat_text import say
 from infer.config import get_settings
 from infer.database import (
     APPROVAL_RUN_STATUSES,
     archive_demo_approval_runs,
+    candidate_hash,
     check_database,
     delete_whatsapp_onboarding,
     get_approval_run,
@@ -105,39 +112,69 @@ from infer.database import (
     get_pending_reminder_drafts,
     get_reminder_draft,
     get_reminders_for_invoice,
+    get_tally_batch_export,
     get_tally_export,
     get_tally_settings,
     get_whatsapp_contact,
     get_whatsapp_contacts,
     get_whatsapp_messages,
     get_whatsapp_onboarding,
+    insert_audit_event,
     list_approval_runs,
     list_audit_events,
     list_payments,
     list_posted_invoices,
+    list_tally_batch_exports,
     list_tally_exports,
+    list_tally_stock_items,
     list_tally_supplier_ledgers,
     mark_approval_run_rejected,
     mark_reminder_decided,
     override_held_approval_run,
+    register_party_from_chat,
     save_approval_run,
     save_chat_session,
-    register_party_from_chat,
     save_payment_match,
     save_reminder_draft,
     save_tally_settings,
+    save_tally_stock_item,
     save_tally_supplier_ledger,
     save_whatsapp_contact,
     save_whatsapp_message,
     save_whatsapp_onboarding,
+    search_hsn_codes,
+    search_party_embeddings,
+    update_whatsapp_contact_language,
     update_whatsapp_message,
+    upsert_party_embedding,
+    verify_audit_chain,
+    verify_candidate_hmac,
+)
+from infer.dialogue import (
+    clear_pending,
+    parse_confirmation,
+    pending_from_session,
+    with_pending,
 )
 from infer.graph.runtime import graph_lifespan
+from infer.language import (
+    LANGUAGE_LABELS,
+    is_language_menu_request,
+    language_menu,
+    parse_language_command,
+    parse_language_option,
+)
+from infer.privacy.crypto import validate_privacy_config, verify_hmac
+from infer.privacy.dlp import screen_outbound
+from infer.privacy.logging import install_log_redaction
+from infer.privacy.media import read_media, write_media
 from infer.reminders import (
     deliver_reminder,
+    invoice_number_from_text,
     prepare_collection_reminder,
     resolve_invoice_number,
 )
+from infer.reports import generate_vendor_report, normalize_period, parse_report_period
 from infer.rules.confidence_rules import (
     validate_extraction_confidence,
 )
@@ -149,31 +186,45 @@ from infer.rules.gst_rules import (
     validate_gstin_format,
     validate_mock_gstr_2b,
 )
-from infer.rules.hsn_matching import validate_hsn_predictions
+from infer.rules.hsn_matching import HSNCandidate, validate_hsn_predictions
 from infer.rules.hsn_rules import validate_invoice_hsn
 from infer.rules.invoice_rules import validate_invoice_totals
-from infer.rules.party_matching import match_party
+from infer.rules.party_matching import PartyCandidate, match_party
 from infer.rules.payment_matching import (
     OpenInvoice,
     match_payments,
     referenced_invoice_numbers,
 )
 from infer.rules.payment_reminders import build_payment_reminder
-from infer.rules.reply_rules import detect_reply_language
+from infer.rules.reply_rules import detect_reply_language, resolve_reply_language
 from infer.schemas.inbound import InboundMessage
 from infer.schemas.invoice import NormalizedInput
 from infer.tally.mapping import DEFAULTS as TALLY_DEFAULTS
 from infer.tally.mapping import supplier_key as tally_supplier_key
 from infer.tally.service import FORMATS as TALLY_FORMATS
+from infer.tally.service import BatchExportEmpty as TallyBatchExportEmpty
+from infer.tally.service import DebitNoteBlocked as TallyDebitNoteBlocked
+from infer.tally.service import ExportAlreadyExists as TallyExportAlreadyExists
 from infer.tally.service import ExportBlocked as TallyExportBlocked
 from infer.tally.service import ExportNotFound as TallyExportNotFound
+from infer.tally.service import MastersUnavailable as TallyMastersUnavailable
+from infer.tally.service import PaymentExportNotFound as TallyPaymentNotFound
+from infer.tally.service import build_masters as build_tally_masters
+from infer.tally.service import create_batch_export as create_tally_batch
+from infer.tally.service import create_debit_note as create_tally_debit_note
 from infer.tally.service import create_export as create_tally
+from infer.tally.service import export_payment as export_tally_payment
+from infer.tally.service import preview_debit_note as preview_tally_debit_note
 from infer.tally.service import preview_export as preview_tally
+from infer.tally.service import preview_payment_export as preview_tally_payment
 from infer.tally.setup_chat import is_setup_request as is_tally_setup_request
 from infer.tally.setup_chat import t as tally_setup_text
 from infer.tally.setup_service import handle_tally_setup_text
+from infer.tally.stock_items import item_key as stock_item_key
 
 settings = get_settings()
+validate_privacy_config()
+install_log_redaction()
 logging.getLogger("infer").setLevel(logging.INFO)
 if not logging.getLogger("infer").handlers:
     _handler = logging.StreamHandler()
@@ -184,11 +235,59 @@ SEEN_WHATSAPP_MESSAGE_IDS: set[str] = set()
 WHATSAPP_INBOUND_QUEUE: list[dict] = []
 
 
+def _apply_outbound_dlp(recipient: str, text: str) -> str:
+    if not settings.privacy_dlp_enabled or not text:
+        return text
+    try:
+        contact = get_whatsapp_contact(recipient) or {}
+        contacts = get_whatsapp_contacts()
+    except Exception:  # noqa: BLE001 - DLP must not break sending
+        contact, contacts = {}, []
+    allowed = {
+        recipient,
+        contact.get("phone_number"),
+        contact.get("party_name"),
+        contact.get("gstin"),
+        contact.get("email"),
+    }
+    forbidden = set()
+    for other in contacts:
+        if other.get("phone_number") == contact.get("phone_number"):
+            continue
+        for key in ("phone_number", "party_name", "gstin", "email"):
+            if other.get(key):
+                forbidden.add(str(other[key]))
+    result = screen_outbound(
+        text,
+        recipient=recipient,
+        allowed_values={value for value in allowed if value},
+        forbidden_values=forbidden,
+        owner=is_whatsapp_admin(recipient),
+    )
+    if not result.safe:
+        try:
+            insert_audit_event(
+                "privacy-dlp",
+                "privacy_dlp_blocked",
+                {
+                    "recipient_hash": hashlib.sha256(
+                        recipient.encode("utf-8")
+                    ).hexdigest(),
+                    "categories": result.categories,
+                    "reasons": result.reasons,
+                },
+            )
+        except Exception:  # noqa: BLE001 - DLP audit must not block sending
+            logger.warning("Could not record outbound DLP event")
+    return result.redacted
+
+
 def send_whatsapp_text(
     recipient: str,
     text: str,
     inbound_message_id: str | None = None,
 ) -> dict:
+    text = _apply_outbound_dlp(recipient, text)
     if not settings.whatsapp_send_enabled:
         logger.warning(
             "WhatsApp outbound skipped: enabled=%s provider=%s",
@@ -336,6 +435,7 @@ def register_vendor_from_run(run_id: str | None, language: str) -> tuple[str, di
         return generate_invoice_reply({"event": "vendor_registration_missing_fields"}, language, fallback), {"status": "missing_fields"}
 
     register_party_from_chat(name, gstin, language, str(run_id) if run_id else None)
+    safe_refresh_party_embedding(name)
     failed = [item for item in (run or {}).get("rule_results", []) if item.get("status") != "pass"]
     fallback = (
         f"I added {name} to your vendor list with GSTIN {gstin}. "
@@ -357,13 +457,17 @@ def register_vendor_from_run(run_id: str | None, language: str) -> tuple[str, di
     return reply, {"status": "registered", "supplier_name": name, "gstin": gstin, "run_id": run_id, "remaining_checks": failed[:3]}
 
 
-def resolve_whatsapp_approval(approval_id: str, decision: str) -> str:
+def resolve_whatsapp_approval(
+    approval_id: str,
+    decision: str,
+    language: str = "english",
+) -> str:
     """Apply a text approval/rejection and return the reply for WhatsApp."""
     if approval_id.startswith("reminder-"):
         try:
             reminder_id = int(approval_id.removeprefix("reminder-"))
         except ValueError:
-            return "That reminder ID looks invalid."
+            return say(language, "reminder_invalid_id")
         try:
             result = (
                 approve_reminder(reminder_id)
@@ -371,11 +475,16 @@ def resolve_whatsapp_approval(approval_id: str, decision: str) -> str:
                 else reject_reminder(reminder_id)
             )
         except HTTPException as error:
-            return f"I couldn't update that reminder: {error.detail}"
+            return say(language, "approval_failed", detail=error.detail)
         invoice = result.get("invoice_number") or "the invoice"
         if decision == "approve":
-            return f"Reminder approved for {invoice}. Status: {result.get('status')}."
-        return f"Reminder for {invoice} rejected."
+            return say(
+                language,
+                "approval_reminder_approved",
+                invoice=invoice,
+                status=result.get("status"),
+            )
+        return say(language, "approval_reminder_rejected", invoice=invoice)
 
     if approval_id.startswith("invoice-"):
         run_id = approval_id.removeprefix("invoice-")
@@ -386,19 +495,150 @@ def resolve_whatsapp_approval(approval_id: str, decision: str) -> str:
                 else reject_fake_invoice(run_id)
             )
         except HTTPException as error:
-            return f"I couldn't update that invoice: {error.detail}"
+            return say(language, "approval_failed", detail=error.detail)
         candidate = result.get("candidate") or {}
         label = candidate.get("invoice_number") or run_id
         if decision == "approve":
-            return f"Invoice {label} approved and posted to the ledger."
-        return f"Invoice {label} rejected."
+            reply = say(language, "approval_invoice_approved", invoice=label)
+            auto = result.get("auto_export") or {}
+            if auto.get("file_name"):
+                reply += f"\nTallyPrime voucher ready: {auto['file_name']}."
+            return reply
+        return say(language, "approval_invoice_rejected", invoice=label)
 
-    return "That approval ID is not supported. Use the ID from the approval prompt."
+    return say(language, "approval_unsupported")
+
+
+def _remember_reminder_pending(conversation_id: str, result: dict) -> None:
+    """Arm the next turn after a reminder lookup.
+
+    ``no_invoice`` asks which invoice; a ready draft stores the reminder id so a
+    later "yes" sends it instead of starting intent detection over.
+    """
+    status = result.get("status")
+    if status == "no_invoice":
+        save_chat_session(
+            conversation_id,
+            with_pending("payment_reminder", {}, last_intent="payment_reminder"),
+        )
+        return
+    if status in {"draft_created", "existing_draft"}:
+        reminder = result.get("reminder") or {}
+        reminder_id = reminder.get("reminder_id") or reminder.get("id")
+        if reminder_id:
+            save_chat_session(
+                conversation_id,
+                with_pending(
+                    "send_reminder",
+                    {"reminder_id": reminder_id},
+                    last_intent="payment_reminder",
+                ),
+            )
+            return
+    save_chat_session(conversation_id, clear_pending(last_intent="payment_reminder"))
+
+
+def _answer_pending_dialogue(
+    conversation_id: str,
+    saved_session: dict | None,
+    text: str,
+    language: str,
+) -> str | None:
+    """Resolve a pending confirmation/clarification, else None to continue."""
+    pending_intent, pending_slots = pending_from_session(saved_session)
+    if not pending_intent:
+        return None
+
+    if pending_intent == "language":
+        choice = parse_language_option(text)
+        if choice is None:
+            return (
+                say(language, "invalid_language_choice")
+                + "\n\n"
+                + language_menu()
+            )
+        if conversation_id.startswith("whatsapp:"):
+            update_whatsapp_contact_language(
+                conversation_id.removeprefix("whatsapp:"), choice
+            )
+        update = {"language": choice, **clear_pending(last_intent="language")}
+        save_chat_session(conversation_id, update)
+        return say(
+            choice,
+            "language_switched",
+            language_label=LANGUAGE_LABELS.get(choice, choice.title()),
+        )
+
+    if pending_intent == "send_reminder":
+        confirmed = parse_confirmation(text)
+        reminder_id = pending_slots.get("reminder_id")
+        if confirmed is None or not reminder_id:
+            save_chat_session(conversation_id, clear_pending(last_intent="send_reminder"))
+            return None
+        try:
+            if confirmed:
+                result = approve_reminder(int(reminder_id))
+                reply = say(
+                    language,
+                    "approval_reminder_approved",
+                    invoice=result.get("invoice_number", "the invoice"),
+                    status=result.get("status"),
+                )
+            else:
+                result = reject_reminder(int(reminder_id))
+                reply = say(
+                    language,
+                    "approval_reminder_rejected",
+                    invoice=result.get("invoice_number", "the invoice"),
+                )
+        except (HTTPException, TypeError, ValueError) as error:
+            detail = getattr(error, "detail", str(error))
+            reply = say(language, "approval_failed", detail=detail)
+        save_chat_session(conversation_id, clear_pending(last_intent="send_reminder"))
+        return reply
+
+    if pending_intent == "supplier_lookup":
+        resolved = resolve_supplier_context(text)
+        if resolved is not None:
+            reply, _ = answer_supplier_context(resolved, language)
+            if resolved.get("ambiguous"):
+                save_chat_session(
+                    conversation_id,
+                    with_pending(
+                        "supplier_lookup",
+                        {"intent": pending_slots.get("intent")},
+                        last_intent="supplier_lookup",
+                    ),
+                )
+            else:
+                save_chat_session(
+                    conversation_id, clear_pending(last_intent="supplier_lookup")
+                )
+            return reply
+        save_chat_session(conversation_id, clear_pending(last_intent="supplier_lookup"))
+        return None
+
+    if pending_intent == "payment_reminder":
+        number = invoice_number_from_text(text)
+        if not number:
+            save_chat_session(conversation_id, clear_pending(last_intent="payment_reminder"))
+            return None
+        result = prepare_collection_reminder(
+            number,
+            translator=translate_text if enrichments_enabled() else None,
+        )
+        reply, _ = answer_collection_reminder(result, language)
+        _remember_reminder_pending(conversation_id, result)
+        return reply
+
+    save_chat_session(conversation_id, clear_pending())
+    return None
 
 
 def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
     text = (message.text or "").strip()
     normalized = text.casefold()
+    language = resolve_reply_language(text)
     contact = get_whatsapp_contact(message.sender_id)
     session = get_whatsapp_onboarding(message.sender_id)
     conversation_id = f"whatsapp:{_phone_digits(message.sender_id)}"
@@ -410,6 +650,54 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
             if approval.get("sender_id") in {None, message.sender_id}
         ]
 
+        saved_session = get_chat_session(conversation_id)
+        preference = (contact or {}).get("language")
+        party_language = None
+        if preference is None and contact and contact.get("party_name"):
+            party_language = _party_language(
+                contact["party_name"], get_party_languages()
+            )
+        language = resolve_reply_language(
+            text,
+            (saved_session or {}).get("language"),
+            party_language,
+            preference=preference,
+        )
+        pending_reply = _answer_pending_dialogue(
+            conversation_id, saved_session, text, language
+        )
+        if pending_reply is not None:
+            queued["processing_status"] = "replied"
+            update_whatsapp_message(message.message_id, "replied")
+            send_whatsapp_text(message.sender_id, pending_reply, message.message_id)
+            return
+
+        if is_language_menu_request(text):
+            save_chat_session(conversation_id, with_pending("language", {}))
+            reply = language_menu()
+            queued["processing_status"] = "replied"
+            update_whatsapp_message(message.message_id, "replied")
+            send_whatsapp_text(message.sender_id, reply, message.message_id)
+            return
+
+        language_command = parse_language_command(text)
+        if language_command is not None:
+            language = language_command
+            update_whatsapp_contact_language(
+                (contact or {}).get("phone_number") or _phone_digits(message.sender_id),
+                language,
+            )
+            save_chat_session(conversation_id, {"language": language})
+            reply = say(
+                language,
+                "language_switched",
+                language_label=LANGUAGE_LABELS.get(language, language.title()),
+            )
+            queued["processing_status"] = "replied"
+            update_whatsapp_message(message.message_id, "replied")
+            send_whatsapp_text(message.sender_id, reply, message.message_id)
+            return
+
         approval = parse_text_approval(text)
         setup = (
             handle_tally_setup_text(f"whatsapp:{_phone_digits(message.sender_id)}", text, f"whatsapp:{message.sender_id}")
@@ -418,68 +706,76 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
         )
         if approval is not None:
             approval_id, decision = approval
-            reply = resolve_whatsapp_approval(approval_id, decision)
+            reply = resolve_whatsapp_approval(approval_id, decision, language)
         elif setup is not None:
             reply = setup["reply"]
         elif is_tally_setup_request(text):
-            reply = tally_setup_text(detect_reply_language(text), "owner_only")
+            reply = tally_setup_text(language, "owner_only")
         elif normalized.startswith("join "):
-            reply = (
-                f"You're connected, {contact.get('party_name') or 'there'}! "
-                "Send START, then send an invoice image or PDF."
+            reply = say(
+                language,
+                "join_connected",
+                name=contact.get('party_name') or 'there',
             )
         elif normalized in {"hi", "hello", "hey", "namaste"}:
-            reply = (
-                f"Hi {contact.get('party_name') or 'there'} 👋\n"
-                "I can process invoices, check pending approvals, and track payments.\n\n"
-                "Try:\n"
-                "• Send an invoice image or PDF\n"
-                "• Type PENDING\n"
-                "• Type HELP"
+            reply = say(
+                language,
+                "greeting",
+                name=contact.get('party_name') or 'there',
             )
         elif normalized in {"help", "menu", "options"}:
-            reply = (
-                "LedgerFlow can help with:\n"
-                "• Invoice extraction — send an image or PDF\n"
-                "• PENDING — list invoices waiting for approval\n"
-                "• STATUS — show your review queue\n"
-                "• RESET — restart vendor onboarding"
-                + ("\n• SET UP TALLY — enter your TallyPrime company and ledger names" if is_whatsapp_admin(message.sender_id) else "")
-            )
+            reply = say(language, "help")
+            if is_whatsapp_admin(message.sender_id):
+                reply += say(language, "help_tally")
+                reply += say(language, "help_reports")
         elif is_vendor_registration_request(normalized):
-            saved_session = get_chat_session(conversation_id)
-            reply, _ = register_vendor_from_run((saved_session or {}).get("active_run_id"), detect_reply_language(text))
+            reply, _ = register_vendor_from_run(
+                (saved_session or {}).get("active_run_id"),
+                language,
+            )
+        elif (
+            (intent := detect_chat_intent(normalized)) == "period_report"
+            and not is_whatsapp_admin(message.sender_id)
+        ):
+            reply = say(language, "report_owner_only")
         elif (intent := detect_chat_intent(normalized)) is not None:
-            language = detect_reply_language(text)
             chat_payload = {"message": text}
             supplier_context = resolve_supplier_context(text)
-            saved_session = get_chat_session(conversation_id)
             if not supplier_context and saved_session and saved_session.get("active_supplier_name"):
                 supplier_context = resolve_supplier_context(saved_session["active_supplier_name"])
-            if supplier_context:
-                chat_payload["supplier_context"] = supplier_context
-                if supplier_context.get("latest_invoice_number"):
-                    chat_payload["invoice_number"] = supplier_context["latest_invoice_number"]
-                if supplier_context.get("latest_run_id"):
-                    chat_payload["run_id"] = supplier_context["latest_run_id"]
-            elif saved_session and saved_session.get("active_run_id"):
-                chat_payload["run_id"] = saved_session["active_run_id"]
-            reply, _ = answer_chat_intent(intent, chat_payload, language)
-            save_chat_session(
-                conversation_id,
-                {
-                    "active_supplier_name": (supplier_context or {}).get("supplier_name") or (saved_session or {}).get("active_supplier_name") or contact.get("party_name"),
-                    "active_supplier_gstin": (supplier_context or {}).get("supplier_gstin") or (saved_session or {}).get("active_supplier_gstin") or contact.get("gstin"),
-                    "active_invoice_number": chat_payload.get("invoice_number") or (saved_session or {}).get("active_invoice_number"),
-                    "active_run_id": (saved_session or {}).get("active_run_id"),
-                    "language": language,
-                },
-            )
+            if supplier_context and supplier_context.get("ambiguous"):
+                reply, _ = answer_supplier_context(supplier_context, language)
+                save_chat_session(
+                    conversation_id,
+                    with_pending("supplier_lookup", {"intent": intent}, last_intent=intent),
+                )
+            else:
+                if supplier_context:
+                    chat_payload["supplier_context"] = supplier_context
+                    if supplier_context.get("latest_invoice_number"):
+                        chat_payload["invoice_number"] = supplier_context["latest_invoice_number"]
+                    if supplier_context.get("latest_run_id"):
+                        chat_payload["run_id"] = supplier_context["latest_run_id"]
+                elif saved_session and saved_session.get("active_run_id"):
+                    chat_payload["run_id"] = saved_session["active_run_id"]
+                reply, data = answer_chat_intent(intent, chat_payload, language)
+                if intent == "payment_reminder":
+                    _remember_reminder_pending(conversation_id, data)
+                save_chat_session(
+                    conversation_id,
+                    {
+                        "active_supplier_name": (supplier_context or {}).get("supplier_name") or (saved_session or {}).get("active_supplier_name") or contact.get("party_name"),
+                        "active_supplier_gstin": (supplier_context or {}).get("supplier_gstin") or (saved_session or {}).get("active_supplier_gstin") or contact.get("gstin"),
+                        "active_invoice_number": chat_payload.get("invoice_number") or (saved_session or {}).get("active_invoice_number"),
+                        "active_run_id": (saved_session or {}).get("active_run_id"),
+                        "language": language,
+                    },
+                )
         elif normalized in {"pending", "status", "my invoices", "review queue"}:
             if not pending:
-                reply = "Your review queue is clear. Send an invoice image or PDF when ready."
+                reply = say(language, "queue_clear")
             else:
-                lines = ["Here are the invoices in the review queue:"]
+                lines = [say(language, "queue_header")]
                 for approval in pending[:5]:
                     candidate = approval.get("candidate", {})
                     lines.append(
@@ -487,16 +783,13 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                         f"INR {candidate.get('total_amount', 'unknown')} ({approval['status']})"
                     )
                 if len(pending) > 5:
-                    lines.append(f"…and {len(pending) - 5} more in the dashboard.")
+                    lines.append(say(language, "queue_more", count=len(pending) - 5))
                 reply = "\n".join(lines)
         elif normalized in {"reset", "restart", "change business"}:
             delete_whatsapp_onboarding(message.sender_id)
-            reply = "Your account is already connected. Send an invoice image or PDF, or type HELP."
+            reply = say(language, "reset")
         else:
-            reply = (
-                "I can process an invoice image/PDF or answer PENDING, STATUS, and HELP. "
-                "What would you like to do?"
-            )
+            reply = say(language, "fallback")
 
         queued["processing_status"] = "replied"
         update_whatsapp_message(message.message_id, "replied")
@@ -505,49 +798,85 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
 
     if session is None:
         if normalized.startswith("join "):
-            reply = "Twilio Sandbox connected. Reply START to connect your vendor account."
+            reply = say(language, "sandbox_connected")
             save_whatsapp_onboarding(message.sender_id, "awaiting_start")
         elif normalized not in {"start", "hi", "hello", "hey", "namaste"}:
-            reply = "Welcome to LedgerFlow. Reply START to connect your vendor account."
+            reply = say(language, "welcome_start")
             save_whatsapp_onboarding(message.sender_id, "awaiting_start")
         else:
-            reply = "Welcome to LedgerFlow. What is your business name?"
-            save_whatsapp_onboarding(message.sender_id, "awaiting_business_name")
+            reply = language_menu()
+            save_whatsapp_onboarding(message.sender_id, "awaiting_language")
         queued["processing_status"] = "onboarding"
         update_whatsapp_message(message.message_id, "onboarding")
         send_whatsapp_text(message.sender_id, reply, message.message_id)
         return
 
-    if session["state"] in {"awaiting_start", "awaiting_business_name"}:
-        if session["state"] == "awaiting_start":
-            save_whatsapp_onboarding(message.sender_id, "awaiting_business_name")
-            reply = "What is your business name?"
-        else:
-            save_whatsapp_onboarding(message.sender_id, "awaiting_gstin", party_name=text)
-            reply = "Thanks. Now send your 15-character GSTIN."
+    if session["state"] == "awaiting_start":
+        save_whatsapp_onboarding(message.sender_id, "awaiting_language")
         queued["processing_status"] = "onboarding"
         update_whatsapp_message(message.message_id, "onboarding")
-        send_whatsapp_text(message.sender_id, reply, message.message_id)
+        send_whatsapp_text(message.sender_id, language_menu(), message.message_id)
         return
 
+    if session["state"] == "awaiting_language":
+        choice = parse_language_option(text)
+        if choice is None:
+            reply = say(language, "invalid_language_choice") + "\n\n" + language_menu()
+            queued["processing_status"] = "onboarding"
+            update_whatsapp_message(message.message_id, "onboarding", error="Invalid language")
+            send_whatsapp_text(message.sender_id, reply, message.message_id)
+            return
+        save_whatsapp_onboarding(
+            message.sender_id, "awaiting_business_name", language=choice
+        )
+        save_chat_session(
+            f"whatsapp:{_phone_digits(message.sender_id)}", {"language": choice}
+        )
+        queued["processing_status"] = "onboarding"
+        update_whatsapp_message(message.message_id, "onboarding")
+        send_whatsapp_text(message.sender_id, say(choice, "ask_name"), message.message_id)
+        return
+
+    if session["state"] == "awaiting_business_name":
+        save_whatsapp_onboarding(message.sender_id, "awaiting_gstin", party_name=text)
+        onboarding_language = session.get("language") or "english"
+        queued["processing_status"] = "onboarding"
+        update_whatsapp_message(message.message_id, "onboarding")
+        send_whatsapp_text(
+            message.sender_id, say(onboarding_language, "ask_gstin"), message.message_id
+        )
+        return
+
+    onboarding_language = session.get("language") or "english"
     gstin = re.sub(r"\s+", "", text).upper()
     if not re.fullmatch(r"[0-9A-Z]{15}", gstin):
         queued["processing_status"] = "onboarding"
         update_whatsapp_message(message.message_id, "onboarding", error="Invalid GSTIN")
         send_whatsapp_text(
             message.sender_id,
-            "That GSTIN does not look valid. Please send 15 letters and numbers.",
+            say(onboarding_language, "invalid_gstin"),
             message.message_id,
         )
         return
 
-    save_whatsapp_contact(message.sender_id, session["party_name"], gstin)
+    save_whatsapp_contact(
+        message.sender_id,
+        session["party_name"],
+        gstin,
+        language=onboarding_language,
+    )
+    register_party_from_chat(session["party_name"], gstin, onboarding_language)
+    safe_refresh_party_embedding(session["party_name"])
+    save_chat_session(
+        f"whatsapp:{_phone_digits(message.sender_id)}",
+        {"language": onboarding_language},
+    )
     delete_whatsapp_onboarding(message.sender_id)
     queued["processing_status"] = "onboarded"
     update_whatsapp_message(message.message_id, "onboarded")
     send_whatsapp_text(
         message.sender_id,
-        f"Thanks, {session['party_name']}. Your account is connected. You can now send invoices here.",
+        say(onboarding_language, "onboarded", name=session["party_name"]),
         message.message_id,
     )
 
@@ -564,10 +893,23 @@ def build_invoice_update(result: dict, language: str = "english") -> str:
             if rule.get("status") != "pass"
         ]
         reason = failed_rules[0].get("reason") if failed_rules else "A validation rule needs attention."
-        fallback = (
-            f"I found invoice {invoice_number} from {supplier} for INR {total}.\n"
-            f"I found a validation issue: {reason}\n"
-            "I've added it to the review queue."
+        fallback = localize(
+            language,
+            (
+                f"I found invoice {invoice_number} from {supplier} for INR {total}.\n"
+                f"I found a validation issue: {reason}\n"
+                "I've added it to the review queue."
+            ),
+            (
+                f"Invoice {invoice_number} ({supplier}) INR {total} mila.\n"
+                f"Ek validation issue hai: {reason}\n"
+                "Maine ise review queue mein daal diya hai."
+            ),
+            (
+                f"मुझे {supplier} से इनवॉइस {invoice_number} INR {total} मिला।\n"
+                f"एक जाँच समस्या मिली: {reason}\n"
+                "मैंने इसे समीक्षा सूची में जोड़ दिया है।"
+            ),
         )
         return generate_invoice_reply(
             {
@@ -580,10 +922,23 @@ def build_invoice_update(result: dict, language: str = "english") -> str:
             language,
             fallback,
         )
-    fallback = (
-        f"Invoice received from {supplier}.\n"
-        f"I found invoice {invoice_number} for INR {total}.\n"
-        "I've added it to the review queue for approval."
+    fallback = localize(
+        language,
+        (
+            f"Invoice received from {supplier}.\n"
+            f"I found invoice {invoice_number} for INR {total}.\n"
+            "I've added it to the review queue for approval."
+        ),
+        (
+            f"{supplier} ka invoice mila.\n"
+            f"Invoice {invoice_number} INR {total} mila.\n"
+            "Maine ise approval ke liye review queue mein daal diya hai."
+        ),
+        (
+            f"{supplier} से इनवॉइस मिला।\n"
+            f"मुझे इनवॉइस {invoice_number} INR {total} मिला।\n"
+            "मैंने इसे मंज़ूरी के लिए समीक्षा सूची में जोड़ दिया है।"
+        ),
     )
     return generate_invoice_reply(
         {
@@ -617,14 +972,26 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
             update_whatsapp_message(message.message_id, "failed", error=str(error))
             safe_send_whatsapp_text(
                 message.sender_id,
-                "I couldn't process that message right now. Please try again or type HELP.",
+                say(resolve_reply_language(message.text), "text_failed"),
                 message.message_id,
             )
         return
 
     contact = get_whatsapp_contact(message.sender_id)
+    conversation_id = f"whatsapp:{_phone_digits(message.sender_id)}"
+    saved_session = get_chat_session(conversation_id)
+    preference = (contact or {}).get("language")
+    party_language = None
+    if preference is None and contact and contact.get("party_name"):
+        party_language = _party_language(contact["party_name"], get_party_languages())
+    language = resolve_reply_language(
+        message.text,
+        (saved_session or {}).get("language"),
+        party_language,
+        preference=preference,
+    )
     if contact is None or contact["status"] != "active":
-        reason = "This WhatsApp number is not connected yet. Reply START to register your vendor account."
+        reason = say(language, "unknown_sender")
         queued["processing_status"] = "held_unknown_sender"
         queued["processing_reason"] = reason
         update_whatsapp_message(
@@ -666,7 +1033,7 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
     try:
         safe_send_whatsapp_text(
             message.sender_id,
-            "Invoice received! I'm extracting the details and checking them against your existing records.",
+            say(language, "media_received"),
             message.message_id,
         )
         if provider == "twilio":
@@ -701,15 +1068,18 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
             )
 
         class LocalUpload:
-            filename = message.filename or media_path.name
+            filename = message.filename or (
+                media_path.name.removesuffix(".enc")
+            )
             content_type = "application/pdf" if message.message_type == "document" else "image/jpeg"
 
             async def read(self):
-                return media_path.read_bytes()
+                return read_media(media_path)
 
         result = await submit_invoice_for_approval(
             LocalUpload(),
             sender_id=message.sender_id,
+            language=language,
         )
         queued["processing_status"] = "processed"
         queued["result"] = {
@@ -721,10 +1091,10 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
             "processed",
             run_id=result.get("run_id"),
         )
-        language = detect_reply_language(message.text or "")
+        conversation_id = f"whatsapp:{_phone_digits(message.sender_id)}"
         candidate = result.get("candidate") or {}
         save_chat_session(
-            f"whatsapp:{_phone_digits(message.sender_id)}",
+            conversation_id,
             {
                 "active_supplier_name": candidate.get("supplier_name"),
                 "active_supplier_gstin": candidate.get("supplier_gstin"),
@@ -748,15 +1118,34 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
         )
         safe_send_whatsapp_text(
             message.sender_id,
-            "I couldn't finish processing that invoice. It has been flagged for review.",
+            say(language, "media_failed"),
             message.message_id,
         )
 
+_local_env = settings.app_env.casefold() in {"local", "development", "test"}
+_docs_enabled = settings.api_docs_enabled or _local_env
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     lifespan=graph_lifespan,
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
+app.add_middleware(
+    TrustedHostMiddleware,
+    allowed_hosts=[host.strip() for host in settings.trusted_hosts.split(",") if host.strip()],
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    return response
 
 
 @app.middleware("http")
@@ -993,14 +1382,13 @@ def simulate_dashboard_chat(payload: dict) -> dict:
         raise HTTPException(status_code=400, detail="message must not be empty")
 
     normalized = text.casefold()
-    language = detect_reply_language(text)
-    # TallyPrime setup runs first: while it is in progress, every reply
-    # (SKIP, CANCEL, a ledger name) is an answer to its current question.
     conversation_id = "simulator:" + str(payload.get("conversation_id") or "default")[:64]
     session = get_chat_session(conversation_id)
     language_hint = str(payload.get("language") or "") or None
-    if not language_hint and session and session.get("language"):
-        language = session["language"]
+    preference = language_hint.lower() if language_hint else (session or {}).get("language")
+    language = resolve_reply_language(
+        text, (session or {}).get("language"), preference=preference
+    )
     chat_payload = dict(payload)
 
     # Keep the dashboard's Vendor Simulator consistent with the live WhatsApp
@@ -1010,50 +1398,100 @@ def simulate_dashboard_chat(payload: dict) -> dict:
     except Exception:  # simulator chat should remain usable while DB is offline
         onboarding = None
     if normalized == "start":
-        save_whatsapp_onboarding(conversation_id, "awaiting_business_name")
+        save_whatsapp_onboarding(conversation_id, "awaiting_language")
         return {
             "user_message": text,
-            "reply": "Welcome to LedgerFlow. What is your business name?",
+            "reply": language_menu(),
             "language": language,
             "intent": "onboarding",
-            "data": {"stage": "awaiting_business_name"},
+            "data": {"stage": "awaiting_language"},
+        }
+    if onboarding and onboarding["state"] == "awaiting_start":
+        save_whatsapp_onboarding(conversation_id, "awaiting_language")
+        return {
+            "user_message": text,
+            "reply": language_menu(),
+            "language": language,
+            "intent": "onboarding",
+            "data": {"stage": "awaiting_language"},
+        }
+    if onboarding and onboarding["state"] == "awaiting_language":
+        choice = parse_language_option(text)
+        if choice is None:
+            return {
+                "user_message": text,
+                "reply": say(language, "invalid_language_choice") + "\n\n" + language_menu(),
+                "language": language,
+                "intent": "onboarding",
+                "data": {"stage": "awaiting_language"},
+            }
+        save_whatsapp_onboarding(
+            conversation_id, "awaiting_business_name", language=choice
+        )
+        save_chat_session(conversation_id, {"language": choice})
+        return {
+            "user_message": text,
+            "reply": say(choice, "ask_name"),
+            "language": choice,
+            "intent": "onboarding",
+            "data": {"stage": "awaiting_business_name", "language": choice},
         }
     if onboarding and onboarding["state"] == "awaiting_business_name":
         save_whatsapp_onboarding(conversation_id, "awaiting_gstin", party_name=text)
+        onboarding_language = (
+            onboarding.get("language")
+            or (session or {}).get("language")
+            or "english"
+        )
         return {
             "user_message": text,
-            "reply": "Thanks. Now send your 15-character GSTIN.",
-            "language": language,
+            "reply": say(onboarding_language, "ask_gstin"),
+            "language": onboarding_language,
             "intent": "onboarding",
             "data": {"stage": "awaiting_gstin", "party_name": text},
         }
     if onboarding and onboarding["state"] == "awaiting_gstin":
+        onboarding_language = (
+            onboarding.get("language")
+            or (session or {}).get("language")
+            or "english"
+        )
         gstin = re.sub(r"\s+", "", text).upper()
         if not re.fullmatch(r"[0-9A-Z]{15}", gstin):
             return {
                 "user_message": text,
-                "reply": "That GSTIN does not look valid. Please send 15 letters and numbers.",
-                "language": language,
+                "reply": say(onboarding_language, "invalid_gstin"),
+                "language": onboarding_language,
                 "intent": "onboarding",
                 "data": {"stage": "awaiting_gstin", "party_name": onboarding.get("party_name")},
             }
         party_name = onboarding.get("party_name") or "Vendor"
-        register_party_from_chat(party_name, gstin, language)
+        register_party_from_chat(party_name, gstin, onboarding_language)
+        safe_refresh_party_embedding(party_name)
         delete_whatsapp_onboarding(conversation_id)
         save_chat_session(
             conversation_id,
             {
                 "active_supplier_name": party_name,
                 "active_supplier_gstin": gstin,
-                "language": language,
+                "language": onboarding_language,
             },
         )
         return {
             "user_message": text,
-            "reply": f"You’re connected, {party_name}. Send an invoice image or PDF to start processing.",
-            "language": language,
+            "reply": say(onboarding_language, "onboarded", name=party_name),
+            "language": onboarding_language,
             "intent": "onboarding",
             "data": {"stage": "complete", "party_name": party_name, "gstin": gstin},
+        }
+    pending_intent, _ = pending_from_session(session)
+    pending_reply = _answer_pending_dialogue(conversation_id, session, text, language)
+    if pending_reply is not None:
+        return {
+            "user_message": text,
+            "reply": pending_reply,
+            "language": language,
+            "intent": pending_intent or "follow_up",
         }
     supplier_context = resolve_supplier_context(text)
     if not supplier_context and session and session.get("active_supplier_name"):
@@ -1088,24 +1526,29 @@ def simulate_dashboard_chat(payload: dict) -> dict:
     if setup is not None:
         remember_session()
         return {"user_message": text, "reply": setup["reply"], "language": setup["language"], "intent": setup["intent"], "data": setup["data"]}
+    language_command = parse_language_command(text)
+    if language_command is not None:
+        language = language_command
+        remember_session()
+        return {
+            "user_message": text,
+            "reply": say(
+                language,
+                "language_switched",
+                language_label=LANGUAGE_LABELS.get(language, language.title()),
+            ),
+            "language": language,
+            "intent": "language",
+            "data": {"language": language},
+        }
     pending = get_pending_approval_runs()
     if normalized in {"hi", "hello", "hey", "namaste"}:
         reply = conversational_greeting(language)
     elif normalized in {"help", "menu", "options"}:
         reply = conversational_help(language)
-    elif (
-        ("hindi" in normalized or "hinglish" in normalized or "batao" in normalized)
-        and "pending" not in normalized
-        and "status" not in normalized
-    ):
-        reply = generate_invoice_reply(
-            {
-                "event": "language_preference_acknowledgement",
-                "requested_language": language,
-            },
-            language,
-            "Theek hai, ab main Hindi/Hinglish mein reply karunga. PENDING likho ya invoice upload karo.",
-        )
+    elif is_language_menu_request(text):
+        save_chat_session(conversation_id, with_pending("language", {}))
+        reply = language_menu()
     elif is_vendor_registration_request(normalized):
         reply, data = register_vendor_from_run(chat_payload.get("run_id"), language)
         remember_session()
@@ -1118,6 +1561,8 @@ def simulate_dashboard_chat(payload: dict) -> dict:
         }
     elif (intent := detect_chat_intent(normalized)) is not None:
         reply, data = answer_chat_intent(intent, chat_payload, language)
+        if intent == "payment_reminder":
+            _remember_reminder_pending(conversation_id, data)
         remember_session()
         return {
             "user_message": text,
@@ -1128,6 +1573,15 @@ def simulate_dashboard_chat(payload: dict) -> dict:
         }
     elif supplier_context:
         reply, data = answer_supplier_context(supplier_context, language)
+        if supplier_context.get("ambiguous"):
+            save_chat_session(
+                conversation_id,
+                with_pending(
+                    "supplier_lookup",
+                    {"intent": "supplier_context"},
+                    last_intent="supplier_context",
+                ),
+            )
         remember_session()
         return {
             "user_message": text,
@@ -1163,6 +1617,9 @@ def simulate_dashboard_chat(payload: dict) -> dict:
 
 def answer_chat_intent(intent: str, payload: dict, language: str) -> tuple[str, dict]:
     """Answer simulator questions from database rows instead of model output."""
+    if intent == "period_report":
+        period = parse_report_period(str(payload.get("message", ""))) or "monthly"
+        return answer_period_report(period, language)
     if intent == "payment_reminder":
         invoice_number = resolve_invoice_number(str(payload.get("message", "")), payload)
         result = prepare_collection_reminder(
@@ -1205,9 +1662,17 @@ def answer_chat_intent(intent: str, payload: dict, language: str) -> tuple[str, 
     if intent == "explain_invoice":
         run_id = payload.get("run_id")
         run = get_approval_run_detail(str(run_id)) if run_id else None
-        if run is None:
-            held = list_approval_runs(status="held", limit=1)
-            run = held[0] if held else None
+        if run is None or run.get("status") in {"posted", "rejected"}:
+            exceptions = []
+            for status in ("held", "needs_approval", "rejected"):
+                exceptions.extend(list_approval_runs(status=status, limit=5))
+            exceptions.sort(
+                key=lambda item: item.get("created_at") or "", reverse=True
+            )
+            if exceptions:
+                detail = get_approval_run_detail(exceptions[0]["run_id"])
+                if detail is not None:
+                    run = detail
         return answer_explain_invoice(run, language)
     return answer_today_activity(list_approval_runs(), list_payments(), language)
 
@@ -1304,14 +1769,14 @@ def resolve_supplier_context(text: str) -> dict | None:
 async def simulate_dashboard_upload(
     file: UploadFile = File(...),
     conversation_id: str = Query(default="default"),
-) -> dict:  # noqa: B008
+) -> dict:
     """Process a demo attachment through the real invoice or voice pipeline."""
     filename = file.filename or "attachment"
     suffix = Path(filename).suffix.lower()
     if suffix in {".ogg", ".opus", ".wav", ".mp3", ".m4a"}:
         destination = Path("data/media/chat") / f"{uuid4()}{suffix}"
         destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(await file.read())
+        destination = write_media(destination, await file.read())
         return await run_in_threadpool(process_voice_note, destination, filename)
 
     try:
@@ -1320,7 +1785,8 @@ async def simulate_dashboard_upload(
         raise
     except (RuntimeError, ValueError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
-    language = detect_reply_language(filename)
+    saved_session = get_chat_session("simulator:" + conversation_id[:64])
+    language = resolve_reply_language(None, (saved_session or {}).get("language"))
     candidate = result.get("candidate") or {}
     save_chat_session(
         "simulator:" + conversation_id[:64],
@@ -1353,7 +1819,7 @@ def process_voice_note(destination: Path, filename: str) -> dict:
     fallback = f"I heard: {transcript}"
     # A transcript is user text; screen it before it goes into a model prompt.
     if not check_inbound_safety(transcript).safe:
-        reply = "I heard your voice note, but I can't act on that request. Send an invoice or ask about a payment."
+        reply = say(language, "voice_unsafe")
     else:
         reply = generate_invoice_reply(
             {"event": "voice_note_received", "transcript": transcript},
@@ -1548,6 +2014,20 @@ def approve_fake_invoice(run_id: str, override: bool = Query(default=False)) -> 
             detail="This invoice is held by validation rules. Use an explicit override to approve it.",
         )
 
+    stored_hash = approval_run.get("candidate_hash")
+    stored_hmac = approval_run.get("candidate_hmac")
+    if stored_hmac:
+        if not verify_candidate_hmac(approval_run["candidate"], stored_hmac):
+            raise HTTPException(
+                status_code=409,
+                detail="This approval is stale: the invoice changed after it was queued. Review the updated invoice and approve again.",
+            )
+    elif stored_hash and stored_hash != candidate_hash(approval_run["candidate"]):
+        raise HTTPException(
+            status_code=409,
+            detail="This approval is stale: the invoice changed after it was queued. Review the updated invoice and approve again.",
+        )
+
     try:
         config = {"configurable": {"thread_id": run_id}}
         if approval_run["status"] == "held":
@@ -1575,10 +2055,29 @@ def approve_fake_invoice(run_id: str, override: bool = Query(default=False)) -> 
             detail="Ledger posting completed without updating the approval run.",
         )
 
+    auto_export = None
+    if settings.tally_auto_export:
+        try:
+            auto_export = create_tally(run_id, "xml")
+        except TallyExportAlreadyExists as error:
+            auto_export = {
+                "status": "skipped",
+                "reason": "Already exported to TallyPrime.",
+                "exports": error.exports,
+            }
+        except TallyExportBlocked as error:
+            auto_export = {
+                "status": "blocked",
+                "blockers": error.eligibility.blockers,
+            }
+        except TallyExportNotFound as error:
+            auto_export = {"status": "skipped", "reason": str(error)}
+
     return {
         "run_id": run_id,
         "status": result.get("status", "posted"),
         "candidate": approval_run["candidate"],
+        "auto_export": auto_export,
     }
 
 
@@ -1738,10 +2237,92 @@ def safe_rerank(description, candidates):
         logger.warning("HSN rerank skipped: %s", error)
         return None
 
+
+def safe_hsn_vector_search(description: str, top_k: int = 5):
+    """Retrieve HSN candidates from pgvector; None falls back to the catalogue."""
+    if not enrichments_enabled():
+        return None
+    try:
+        vectors = embed_texts([description], is_query=True)
+        if vectors is None:
+            return None
+        rows = search_hsn_codes(vectors[0].tolist(), limit=top_k)
+    except (
+        SIEUnavailableError,
+        psycopg.Error,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+    ) as error:
+        logger.warning("HSN vector search skipped: %s", error)
+        return None
+    if not rows:
+        return None
+    return [
+        HSNCandidate(
+            code=row["code"],
+            description=row["description"],
+            score=row["score"],
+            source="pgvector",
+        )
+        for row in rows
+    ]
+
+
+def safe_party_vector_search(party_name: str, top_k: int = 5):
+    """Retrieve party candidates from pgvector; None falls back to similarity."""
+    if not enrichments_enabled():
+        return None
+    try:
+        vectors = embed_texts([party_name], is_query=True)
+        if vectors is None:
+            return None
+        rows = search_party_embeddings(vectors[0].tolist(), limit=top_k)
+    except (
+        SIEUnavailableError,
+        psycopg.Error,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+    ) as error:
+        logger.warning("Party vector search skipped: %s", error)
+        return None
+    if not rows:
+        return None
+    return [
+        PartyCandidate(name=row["party_name"], score=row["score"]) for row in rows
+    ]
+
+
+def safe_refresh_party_embedding(party_name: str | None) -> None:
+    """Refresh a party's embedding after registration; best effort."""
+    if not party_name or not enrichments_enabled():
+        return
+    try:
+        vectors = embed_texts([party_name], is_query=False)
+        if vectors is None:
+            return
+        upsert_party_embedding(party_name, vectors[0].tolist(), model("embedding"))
+    except (
+        SIEUnavailableError,
+        psycopg.Error,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        OSError,
+    ) as error:
+        logger.warning("Party embedding refresh skipped: %s", error)
+
 @app.post("/inputs/invoice/submit")
 async def submit_invoice_for_approval(
     file: UploadFile = File(...),  # noqa: B008
     sender_id: str | None = None,
+    language: str | None = None,
 ) -> dict:
     content = await file.read()
     return await run_in_threadpool(
@@ -1750,6 +2331,7 @@ async def submit_invoice_for_approval(
         file.content_type or "application/octet-stream",
         content,
         sender_id,
+        language,
     )
 
 
@@ -1758,6 +2340,7 @@ def process_invoice_upload(
     content_type: str,
     content: bytes,
     sender_id: str | None = None,
+    language: str | None = None,
 ) -> dict:
     """Store, extract, validate, and queue an invoice. Runs in a worker thread
     because every SIE call is a blocking HTTP request."""
@@ -1784,6 +2367,7 @@ def process_invoice_upload(
         candidate,
         reranker=safe_rerank,
         similarity=sie_similarity,
+        retrieve=safe_hsn_vector_search,
     )
     gstin_result = validate_gstin_format(candidate)
     gstr_2b_result = validate_mock_gstr_2b(candidate)
@@ -1799,6 +2383,7 @@ def process_invoice_upload(
         party_name=candidate.supplier_name,
         known_parties=get_party_names(),
         similarity=sie_similarity,
+        retrieve=safe_party_vector_search,
     )
 
     all_rules_pass = (
@@ -1853,9 +2438,12 @@ def process_invoice_upload(
         )
 
     if run_status == "needs_approval" and sender_id:
-        summary = (
-            f"Invoice {candidate.invoice_number} from {candidate.supplier_name} "
-            f"for INR {candidate.total_amount} is ready for approval."
+        summary = say(
+            language or "english",
+            "approval_ready",
+            number=candidate.invoice_number,
+            supplier=candidate.supplier_name,
+            total=candidate.total_amount,
         )
         try:
             prompt = build_text_approval_prompt(f"invoice-{run_id}", summary)
@@ -2136,9 +2724,52 @@ def list_recorded_payments(limit: int = Query(default=200, ge=1, le=500)) -> dic
     return {"payments": list_payments(limit=limit)}
 
 
+@app.get("/reports/summary")
+def get_vendor_report(
+    period: str = Query(default="monthly"),
+    as_of: str | None = Query(default=None),
+) -> dict:
+    """Deterministic owner report: purchases, payments, GST, and ageing."""
+    try:
+        key = normalize_period(period)
+        day = date.fromisoformat(as_of) if as_of else None
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail="period must be weekly, monthly, or yearly; as_of must be YYYY-MM-DD",
+        ) from error
+    try:
+        return generate_vendor_report(key, day)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
 @app.get("/audit-events")
 def list_audit_trail(limit: int = Query(default=300, ge=1, le=1000)) -> dict:
     return {"events": list_audit_events(limit=limit)}
+
+
+@app.get("/audit-events/verify")
+def verify_audit_trail() -> dict:
+    return verify_audit_chain()
+
+
+@app.get("/privacy/status")
+def privacy_status() -> dict:
+    try:
+        chain = verify_audit_chain(limit=5000)
+    except Exception as error:  # noqa: BLE001 - status must remain readable
+        chain = {"valid": False, "error": type(error).__name__}
+    return {
+        "mode": settings.privacy_mode,
+        "encryption_enabled": settings.privacy_encryption_enabled,
+        "key_version": settings.privacy_key_version,
+        "media_retention_days": settings.privacy_media_retention_days,
+        "message_retention_days": settings.privacy_message_retention_days,
+        "audit_retention_days": settings.privacy_audit_retention_days,
+        "dlp_enabled": settings.privacy_dlp_enabled,
+        "audit_chain": chain,
+    }
 
 
 # --- TallyPrime Export ------------------------------------------------------
@@ -2152,12 +2783,24 @@ def _export_format(value: str) -> str:
     return export_format
 
 
+def _export_date(value) -> date | None:
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400, detail="since/until must be YYYY-MM-DD"
+        ) from error
+
+
 @app.get("/tally/settings")
 def get_tally_mapping() -> dict:
     return {
         "settings": get_tally_settings(),
         "defaults": TALLY_DEFAULTS,
         "suppliers": list_tally_supplier_ledgers(),
+        "stock_items": list_tally_stock_items(),
     }
 
 
@@ -2184,6 +2827,37 @@ def update_tally_supplier(payload: dict) -> dict:
     return {"suppliers": list_tally_supplier_ledgers()}
 
 
+@app.get("/tally/stock-items")
+def list_tally_stock_item_mappings() -> dict:
+    return {"stock_items": list_tally_stock_items()}
+
+
+@app.put("/tally/stock-items")
+def update_tally_stock_item(payload: dict) -> dict:
+    description = str(payload.get("item_description") or "").strip()
+    stock_item_name = str(payload.get("stock_item_name") or "").strip()
+    if not description or not stock_item_name:
+        raise HTTPException(
+            status_code=400,
+            detail="item_description and stock_item_name are required.",
+        )
+    supplier_name = str(payload.get("supplier_name") or "").strip()
+    supplier = tally_supplier_key(supplier_name) if supplier_name else ""
+    unit = str(payload.get("unit") or "Nos").strip() or "Nos"
+    godown = str(payload.get("godown") or "Main Location").strip() or "Main Location"
+    hsn_code = str(payload.get("hsn_code") or "").strip() or None
+    stock_item = save_tally_stock_item(
+        supplier,
+        stock_item_key(description),
+        stock_item_name,
+        unit,
+        godown,
+        hsn_code,
+        description,
+    )
+    return {"stock_item": stock_item, "stock_items": list_tally_stock_items()}
+
+
 @app.get("/runs/{run_id}/tally-export")
 def preview_tally_export(run_id: str, export_format: str = Query(default="xml", alias="format")) -> dict:
     """Check eligibility and preview the voucher. Stores nothing."""
@@ -2196,11 +2870,23 @@ def preview_tally_export(run_id: str, export_format: str = Query(default="xml", 
 @app.post("/runs/{run_id}/tally-export")
 def create_tally_export_file(run_id: str, payload: dict | None = None) -> dict:
     """Export approved invoice to TallyPrime: validate, generate, and store the file."""
-    export_format = _export_format((payload or {}).get("format", "xml"))
+    payload = payload or {}
+    export_format = _export_format(payload.get("format", "xml"))
     try:
-        return create_tally(run_id, export_format)
+        return create_tally(run_id, export_format, force=bool(payload.get("force")))
     except TallyExportNotFound as error:
         raise HTTPException(status_code=404, detail=f"Unknown run: {run_id}") from error
+    except TallyExportAlreadyExists as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    "This invoice was already exported to TallyPrime. "
+                    "Re-export only if the previous import failed."
+                ),
+                "exports": error.exports,
+            },
+        ) from error
     except TallyExportBlocked as error:
         raise HTTPException(
             status_code=409,
@@ -2208,9 +2894,185 @@ def create_tally_export_file(run_id: str, payload: dict | None = None) -> dict:
         ) from error
 
 
+@app.get("/payments/{payment_id}/tally-export")
+def preview_payment_tally_export(
+    payment_id: int, export_format: str = Query(default="xml", alias="format")
+) -> dict:
+    """Check whether a matched payment can become a Payment voucher."""
+    try:
+        return preview_tally_payment(payment_id, _export_format(export_format))
+    except TallyPaymentNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown payment: {payment_id}") from error
+
+
+@app.post("/payments/{payment_id}/tally-export")
+def create_payment_tally_export(payment_id: int, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    export_format = _export_format(payload.get("format", "xml"))
+    try:
+        return export_tally_payment(
+            payment_id, export_format, force=bool(payload.get("force"))
+        )
+    except TallyPaymentNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown payment: {payment_id}") from error
+    except TallyExportAlreadyExists as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    "This payment was already exported to TallyPrime. "
+                    "Re-export only if the previous import failed."
+                ),
+                "exports": error.exports,
+            },
+        ) from error
+    except TallyExportBlocked as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "This payment cannot be exported to TallyPrime yet.",
+                **error.eligibility.as_dict(),
+            },
+        ) from error
+
+
+@app.get("/runs/{run_id}/tally-debit-note")
+def preview_debit_note_route(
+    run_id: str, export_format: str = Query(default="xml", alias="format")
+) -> dict:
+    """Preview the reversal of an approved invoice as a Debit Note."""
+    try:
+        return preview_tally_debit_note(run_id, _export_format(export_format))
+    except TallyExportNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown run: {run_id}") from error
+
+
+@app.post("/runs/{run_id}/tally-debit-note")
+def create_tally_debit_note_file(run_id: str, payload: dict | None = None) -> dict:
+    payload = payload or {}
+    export_format = _export_format(payload.get("format", "xml"))
+    try:
+        return create_tally_debit_note(
+            run_id,
+            str(payload.get("reason") or "").strip(),
+            export_format,
+            force=bool(payload.get("force")),
+        )
+    except TallyExportNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown run: {run_id}") from error
+    except TallyExportAlreadyExists as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": (
+                    "A debit note was already exported for this invoice. "
+                    "Pass force to create another one."
+                ),
+                "exports": error.exports,
+            },
+        ) from error
+    except TallyExportBlocked as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "This invoice cannot become a debit note yet.",
+                **error.eligibility.as_dict(),
+            },
+        ) from error
+    except TallyDebitNoteBlocked as error:
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "This invoice cannot become a debit note yet.", "blockers": error.blockers},
+        ) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/runs/{run_id}/tally-masters")
+def download_tally_masters(run_id: str) -> Response:
+    """Companion file that creates the ledgers/stock items the voucher needs."""
+    try:
+        document = build_tally_masters(run_id)
+    except TallyExportNotFound as error:
+        raise HTTPException(status_code=404, detail=f"Unknown run: {run_id}") from error
+    except TallyMastersUnavailable as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    return Response(
+        content=document.content.encode("utf-8"),
+        media_type=f"{document.mime_type}; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{document.file_name}"',
+            "X-Content-SHA256": document.sha256,
+        },
+    )
+
+
 @app.get("/tally-exports")
 def list_all_tally_exports(limit: int = Query(default=100, ge=1, le=500)) -> dict:
     return {"exports": list_tally_exports(limit=limit)}
+
+
+@app.post("/tally-exports/batch")
+def create_tally_batch_export_file(payload: dict | None = None) -> dict:
+    """One TallyPrime import file for many approved vouchers."""
+    payload = payload or {}
+    export_format = _export_format(payload.get("format", "xml"))
+    run_ids = payload.get("run_ids")
+    if run_ids is not None and (
+        not isinstance(run_ids, list)
+        or not all(isinstance(item, str) for item in run_ids)
+    ):
+        raise HTTPException(status_code=400, detail="run_ids must be a list of run IDs.")
+    try:
+        limit = int(payload.get("limit") or 100)
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="limit must be a number.") from error
+    if not 1 <= limit <= 200:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 200.")
+    try:
+        return create_tally_batch(
+            run_ids=run_ids or None,
+            since=_export_date(payload.get("since")),
+            until=_export_date(payload.get("until")),
+            export_format=export_format,
+            limit=limit,
+            force=bool(payload.get("force")),
+        )
+    except TallyBatchExportEmpty as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "No eligible invoices in this batch.",
+                "skipped": error.skipped,
+            },
+        ) from error
+
+
+@app.get("/tally-exports/batch")
+def list_tally_batches(limit: int = Query(default=100, ge=1, le=500)) -> dict:
+    return {"batch_exports": list_tally_batch_exports(limit=limit)}
+
+
+@app.get("/tally-exports/batch/{batch_id}/download")
+def download_tally_batch_export(batch_id: int) -> Response:
+    record = get_tally_batch_export(batch_id, include_content=True)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Unknown batch export")
+    if record.get("content_hmac") and not verify_hmac(
+        record["content"], record["content_hmac"], "export-hmac"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Export signature mismatch; regenerate the batch file.",
+        )
+    return Response(
+        content=record["content"].encode("utf-8"),
+        media_type=f"{record['mime_type']}; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{record["file_name"]}"',
+            "X-Content-SHA256": record["sha256"],
+        },
+    )
 
 
 @app.get("/tally-exports/{export_id}")
@@ -2226,6 +3088,13 @@ def download_tally_export(export_id: int) -> Response:
     record = get_tally_export(export_id, include_content=True)
     if record is None:
         raise HTTPException(status_code=404, detail="Unknown export")
+    if record.get("content_hmac") and not verify_hmac(
+        record["content"], record["content_hmac"], "export-hmac"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="Export signature mismatch; regenerate the file.",
+        )
     return Response(
         content=record["content"].encode("utf-8"),
         media_type=f"{record['mime_type']}; charset=utf-8",

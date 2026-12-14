@@ -1,11 +1,13 @@
 from datetime import UTC, datetime
 
+from infer import chat_intents
 from infer.chat_intents import (
     answer_explain_invoice,
     answer_payment_status,
     answer_today_activity,
     answer_unmatched_payments,
     answer_vendor_report,
+    conversational_greeting,
     detect_chat_intent,
     format_inr,
 )
@@ -109,6 +111,45 @@ def test_explains_failed_rules_for_held_invoice():
     assert data["failed_rules"] == [{"rule": "Duplicate check", "reason": "Already exists."}]
 
 
+def test_explains_rejection_from_audit_event():
+    reply, data = answer_explain_invoice(
+        {
+            "run_id": "run-rejected",
+            "status": "rejected",
+            "candidate": {
+                "invoice_number": "WOE-901",
+                "supplier_name": "WillowBrook Office Essentials Pvt. Ltd.",
+            },
+            "rule_results": [],
+            "audit_events": [
+                {"event_type": "invoice_rejected", "payload": {"reason": "operator_rejected"}}
+            ],
+        },
+        "english",
+    )
+
+    assert data["status"] == "rejected"
+    assert "rejected" in reply.lower()
+    assert "operator" in reply.lower()
+
+
+def test_posted_invoice_says_no_validation_problem():
+    reply, _ = answer_explain_invoice(
+        {
+            "run_id": "run-posted",
+            "status": "posted",
+            "candidate": {"invoice_number": "WOE-902", "supplier_name": "WillowBrook"},
+            "rule_results": [
+                {"rule_name": "invoice_totals", "status": "pass", "reason": "ok"}
+            ],
+        },
+        "english",
+    )
+
+    assert "posted" in reply.lower()
+    assert "no validation problem" in reply.lower()
+
+
 def test_vendor_report_quotes_failed_rule_and_returns_outbound_message():
     reply, data = answer_vendor_report(
         {
@@ -151,3 +192,44 @@ def test_today_activity_counts_last_24_hours():
 
     assert data == {"invoices": 1, "by_status": {"held": 1}, "payments": 1}
     assert "1 invoice(s)" in reply
+
+
+def test_non_english_language_is_translated(monkeypatch):
+    chat_intents._TRANSLATION_CACHE.clear()
+    monkeypatch.setattr(
+        chat_intents, "translate_text", lambda text, language: f"[{language}] {text}"
+    )
+
+    assert conversational_greeting("marathi").startswith("[marathi] ")
+
+
+def test_translation_is_cached_once_per_template(monkeypatch):
+    chat_intents._TRANSLATION_CACHE.clear()
+    calls = []
+    monkeypatch.setattr(
+        chat_intents,
+        "translate_text",
+        lambda text, language: calls.append(1) or f"[{language}] {text}",
+    )
+
+    conversational_greeting("gujarati")
+    conversational_greeting("gujarati")
+
+    assert len(calls) == 1
+
+
+def test_translation_failure_falls_back_to_english(monkeypatch):
+    chat_intents._TRANSLATION_CACHE.clear()
+    monkeypatch.setattr(chat_intents, "translate_text", lambda text, language: None)
+
+    assert conversational_greeting("marathi").startswith("Hi! I")
+
+
+def test_builtin_languages_skip_translation(monkeypatch):
+    calls = []
+    monkeypatch.setattr(chat_intents, "translate_text", lambda *args: calls.append(args))
+
+    assert conversational_greeting("english").startswith("Hi!")
+    assert "नमस्ते" in conversational_greeting("hindi")
+    assert "Main LedgerFlow" in conversational_greeting("hinglish")
+    assert calls == []

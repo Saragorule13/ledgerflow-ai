@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pymupdf
 
+from infer.privacy.media import read_media, write_media
+
 
 def render_pdf_pages(
     pdf_path: str | Path,
@@ -15,12 +17,12 @@ def render_pdf_pages(
     if not pdf_path.exists():
         raise FileNotFoundError(f"PDF not found: {pdf_path}")
 
-    if pdf_path.suffix.lower() != ".pdf":
+    if pdf_path.suffix.lower() not in {".pdf", ".enc"}:
         raise ValueError("The input file must be a PDF.")
 
     rendered_pages: list[Path] = []
 
-    with pymupdf.open(pdf_path) as document:
+    with pymupdf.open(stream=read_media(pdf_path), filetype="pdf") as document:
         if document.page_count == 0:
             raise ValueError("The PDF contains no pages.")
 
@@ -30,12 +32,7 @@ def render_pdf_pages(
                 alpha=False,
             )
 
-            output_path = (
-                output_dir
-                / f"{pdf_path.stem}-page-{page_number}.png"
-            )
-
-            pixmap.save(output_path)
-            rendered_pages.append(output_path)
+            output_path = output_dir / f"{pdf_path.stem}-page-{page_number}.png"
+            rendered_pages.append(write_media(output_path, pixmap.tobytes("png")))
 
     return rendered_pages

@@ -58,7 +58,9 @@ def sie_configured() -> bool:
 
 
 def enrichments_enabled() -> bool:
-    """Optional SIE features run only with a key and unless SIE_ENRICHMENTS=false."""
+    """Optional SIE features run only with a key and outside strict privacy mode."""
+    if os.environ.get("PRIVACY_MODE", "balanced").lower() == "strict":
+        return False
     return sie_configured() and os.environ.get("SIE_ENRICHMENTS", "true").lower() not in {"0", "false", "no"}
 
 

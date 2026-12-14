@@ -1,6 +1,6 @@
 # LedgerFlow
 
-**A WhatsApp finance agent for Indian small businesses, built on 11 Superlinked Intelligence Engine (SIE) models.** Vendors send invoices, voice notes, and payment statements the way they already do: on WhatsApp. LedgerFlow reads them, checks GST and totals, matches payments, drafts reminders, and asks a human before anything touches the ledger.
+**A WhatsApp finance agent for Indian small businesses, built on 11 Superlinked Intelligence Engine (SIE) models.** Vendors send invoices, voice notes, and payment statements the way they already do: on WhatsApp. LedgerFlow reads them, checks GST and totals, matches payments, drafts reminders, exports approved vouchers to TallyPrime, produces weekly/monthly/FY vendor reports, and asks a human before anything touches the ledger. Media and message bodies are encrypted, PII is redacted before logs/models, and approvals, exports, and the audit trail are tamper-evident.
 
 > Superlinked has permission to republish this project as an example.
 
@@ -27,8 +27,8 @@ The need is not another accounting app. It is an agent that works inside WhatsAp
 |---|---|
 | **Workflow** — whose job is this, and how is it done today? | The owner or a part-time accountant of a small trading business. Today they retype bills from WhatsApp into Tally or Excel, check GSTINs by hand, match UPI credits to invoices by eye, and send payment reminders from memory. |
 | **Input** — what comes in, and in what form? | Invoice **photos** and **PDFs**, **voice notes** in English, Hindi, or Hinglish, **UPI/bank CSV** statements, and free-text **WhatsApp messages** such as *"Iska payment pending hai kya?"* |
-| **Action** — what does the agent produce or change? | A typed invoice record with line items, ten validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger** and can deliver a **TallyPrime purchase voucher file** straight into the chat. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. It replies to the vendor on WhatsApp. |
-| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, and reminder decision is written to an **audit trail**. AI-written replies are rejected if they contain a number that is not in the verified facts. 190 automated tests cover the rules, the SIE adapters, the TallyPrime export gate and chat setup, and the collection reminder workflow. |
+| **Action** — what does the agent produce or change? | A typed invoice record with line items, validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger** and can deliver a **TallyPrime purchase voucher** straight into the chat. It also exports **Payment vouchers**, **Debit Notes**, inventory vouchers, companion masters, and multi-voucher **batch files**. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. The owner can request **weekly/monthly/FY vendor reports** in the dashboard or WhatsApp. |
+| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, export, and reminder decision is written to a **tamper-evident audit trail**. Approval candidates and Tally files are HMAC-signed, so edits are detected. AI-written replies are rejected if they contain a number that is not in the verified facts. **324 automated tests** cover the rules, SIE adapters, TallyPrime vouchers/exports, reports, privacy/integrity controls, and chat workflows. |
 
 ## How SIE is used
 
@@ -45,7 +45,7 @@ LedgerFlow uses one SIE API key for every model, from document understanding to 
 | **Speech to text** | `openai/whisper-large-v3-turbo` | Transcribes voice notes, including Hindi and Hinglish | Transcript is screened by the guardrail before any model sees it |
 | **Chat** | `Qwen/Qwen3.8-27B-FP8` | Phrases WhatsApp replies in English, Hindi, or Hinglish | Rejected if it contains a number not in the facts; a fixed reply is sent instead |
 | **Guardrails** | `Qwen/Qwen3Guard-Gen-4B` | Checks generated replies and inbound voice transcripts | Unsafe text is blocked |
-| **Redact (PII)** | `superlinked/pii-redact` | Removes names, phone and account numbers from override reasons before they enter the audit trail | Local regex runs as well, so an outage never stores raw PII |
+| **Redact (PII)** | `superlinked/pii-redact` | Detects and removes PII from storage, logs, audit payloads, and model prompts | Local regex always runs; an SIE outage never stores raw phone/GSTIN/email/account |
 | **Translation** | `google/madlad400-3b-mt` | Writes payment reminders in Gujarati, Tamil, Bengali, and other Indian languages | Rejected if any amount changes; English is sent instead |
 
 **Built to survive the real world.** All SIE calls go through [`sie_client.py`](src/infer/adapters/sie_client.py): one shared client, explicit timeouts, and SDK errors converted into errors the API handles. Extraction is the only required model. Every other capability is optional: if SIE is slow or unavailable, that step is skipped and the rule falls back to local logic, so a cold model can never block an invoice. Any model can be swapped with `SIE_MODEL_<CAPABILITY>`.
@@ -55,10 +55,40 @@ LedgerFlow uses one SIE API key for every model, from document understanding to 
 After an invoice is approved, ask in the chat *"Export to TallyPrime"* or press **Export approved invoice to TallyPrime**. LedgerFlow builds a purchase voucher, stores it, and sends it into the conversation as a downloadable document. The accountant imports it with **Alt+O → Import → Transactions**.
 
 - **Formats:** XML for every TallyPrime release ([official sample structure](https://help.tallysolutions.com/sample-xml/)). Native JSON for TallyPrime 7.0+ ([JSON import](https://help.tallysolutions.com/import-data-from-xml-or-json/)), marked experimental.
-- **Voucher:** an accounting invoice of type Purchase. The supplier is credited with the total; the purchase ledger and the input CGST + SGST (same state) or IGST (other state) ledgers are debited. A round-off of up to ₹1 is allowed. Entries always balance. Line items with HSN, quantity, rate, and GST go in the narration, along with the LedgerFlow run ID and the supplier invoice number.
-- **Ledger mapping:** set under **Settings → TallyPrime**: company name and GSTIN, plus purchase, CGST, SGST, IGST, and round-off ledgers, with optional per-supplier ledger names. Unset values use defaults that are labelled as defaults on every export. Company GSTIN is required, because it decides how tax is split.
+- **Voucher:** an accounting invoice of type Purchase by default. When every line item is mapped to a Tally stock item it becomes an inventory voucher, so stock is updated too. The supplier is credited with the total; the purchase ledger and the input CGST + SGST (same state) or IGST (other state) ledgers are debited. Trade discount, freight, other charges, and CESS are posted to their own mapped ledgers, and the place of supply comes from the invoice when shown. RCM invoices are deliberately **not** auto-exported: self-assessed reverse-charge tax needs a manual review, and the export reports that blocker. A round-off of up to ₹1 is allowed. Entries always balance. Line items with HSN, quantity, rate, and GST go in the narration (and in the inventory entries when mapped), along with the LedgerFlow run ID and the supplier invoice number.
+- **Ledger mapping:** set under **Settings → TallyPrime**: company name and GSTIN, plus purchase, CGST, SGST, IGST, round-off, bank, discount, freight, other-charge, and CESS ledgers, with optional per-supplier ledger names. Unset values use defaults that are labelled as defaults on every export. Company GSTIN is required, because it decides how tax is split.
+- **Payment vouchers:** a matched, partial, or overpaid UPI/bank payment can be exported as a Payment voucher (`GET`/`POST /payments/{id}/tally-export`). It debits the bank ledger, credits the payer ledger, uses the UTR as reference, and allocates the amount to the matched invoice (`Agst Ref`) or `On Account`. Overpayments carry a reconciliation warning.
+- **Debit Notes:** `GET`/`POST /runs/{id}/tally-debit-note` reverses an approved purchase invoice. The voucher debits the supplier, credits purchase/tax ledgers, returns mapped stock to the godown, and records the operator's reason in the narration and audit trail. A reason of at least 5 characters is required; a second debit note needs `{"force": true}`.
+- **Inventory vouchers:** map each supplier line description to a Tally stock item — `PUT /tally/stock-items` with `supplier_name` (blank for all suppliers), `item_description`, `stock_item_name`, `unit`, `godown`, `hsn_code`. When every line is mapped, the export is an **Inventory Voucher** (`ALLINVENTORYENTRIES` with quantity, rate, godown/batch and accounting allocation) and Tally updates stock. Otherwise it falls back to the accounting invoice and the response names the unmapped lines, so nothing is hidden.
+- **Companion masters file:** `GET /runs/{id}/tally-masters` generates an `All Masters` XML that creates every ledger and stock item the voucher references (`Sundry Creditors`, `Purchase Accounts`, `Duties & Taxes`, `Indirect Expenses`). Import masters once, then the voucher — this removes the usual "ledger does not exist" import failure.
+- **Re-export guard:** an invoice exports once. `POST /runs/{id}/tally-export` returns `409` with the existing export if repeated; pass `{"force": true}` only after a failed Tally import.
+- **Auto-export on approval:** set `TALLY_AUTO_EXPORT=true` and approving an invoice also generates and stores its TallyPrime voucher (XML). The approval response reports `auto_export`; a blocked or already-exported invoice never fails the approval itself.
+- **Approval binding:** every queued run stores a SHA-256 **and an HMAC** of the exact invoice candidate it was shown for. If that candidate is changed before approval, the approve request returns `409` and asks for a re-review, so a stale approval can never post edited data.
+- **Batch export:** `POST /tally-exports/batch` with `since` / `until` (invoice date, `YYYY-MM-DD`), optional `run_ids`, `format`, `limit`, and `force`. It builds **one** import file containing many vouchers, stores it, and returns every skipped invoice with its reason (held, duplicate, already exported, missing mapping). Download with `GET /tally-exports/batch/{id}/download`.
 - **Setup in the chat:** owners who never open the dashboard can reply *"Set up Tally"*. LedgerFlow asks the same nine questions one at a time (company, GSTIN, voucher type, the five ledgers, and supplier ledger names as `Supplier = Ledger`). SKIP keeps the value shown, CLEAR removes it, and CANCEL stops. The questions come in English, Hinglish, or Hindi: the language of the request, else the language the chat is already using, and replying ENGLISH, HINGLISH, or HINDI switches mid-way. Hinglish and Hindi command words work too (chhodo / छोड़ें, hatao / हटाएं, radd karo / रद्द, haan / हाँ); ledger names stay exactly as typed. The GSTIN is checked for format and state code. Answers are kept as a draft for 30 minutes and saved only when the owner replies SAVE to the summary, or a number to change one answer first. The save is recorded in the audit trail with the chat as its channel. On live WhatsApp only the numbers in `WHATSAPP_ADMIN_NUMBERS` can do this, so vendors can't change the ledger mapping.
 - **Never exported:** invoices that are unapproved, rejected, held without a recorded override, duplicates, missing supplier, invoice number, total, or date, or failing the totals, GSTIN, or currency checks. These are re-checked at export time. Every export is written to the audit trail with its file hash.
+
+## Vendor Reports
+
+The owner can see vendor-wise activity for the current week, month, or Indian financial year, in **Dashboard → Reports** or by asking on WhatsApp: *weekly report*, *monthly report*, *yearly report* (Hinglish and Hindi phrases work too). Reports are deterministic and built only from posted invoices and matched payments.
+
+- **Periods:** this week (Monday–today), this month (1st–today), this FY (1 April–today), evaluated in IST. `as_of=YYYY-MM-DD` overrides the end date for testing.
+- **Contents:** purchases and posted invoice count, payments matched, outstanding and overdue, GST split (CGST/SGST vs IGST by supplier state), CESS, and ageing buckets (0–30, 31–60, 61–90, 90+ days).
+- **Outstanding** is `total − matched/partial/overpaid payments` across all posted invoices as of the report date. Payments are attributed to the matched invoice's supplier where possible; unmatched receipts fall back to the payer name.
+- **Access:** WhatsApp reports are owner-only (`WHATSAPP_ADMIN_NUMBERS`). The simulator and dashboard are available to the local operator. Vendors cannot request the global report.
+- **API:** `GET /reports/summary?period=weekly|monthly|yearly&as_of=YYYY-MM-DD`.
+- **Not scheduled:** this slice is on-demand only. A later scheduler can reuse the same report engine and response shape.
+
+## Privacy and Integrity
+
+LedgerFlow applies a local-first privacy layer before optional Superlinked models, encrypts media and free-text/email sidecars at rest, and makes approvals, Tally exports, and the audit trail tamper-evident. See [PRIVACY.md](./PRIVACY.md) for the data-flow map, retention defaults, model usage, key management, and verification commands. The dashboard Settings page shows the active privacy mode, retention windows, encryption status, and audit-chain result.
+
+- **PII handling:** local regex plus `superlinked/pii-redact`/GLiNER detection; redacted message/audit/log copies; tokenized model prompts for translation and replies.
+- **Encryption:** AES-GCM for media and message/email sidecars, with HKDF-derived subkeys and key-version tracking.
+- **Retention:** configurable media (30d), chat text (180d), and audit (7y) windows; `scripts/privacy_maintenance.py` applies them.
+- **Integrity:** HMAC hash-chained audit events, candidate-bound approvals, signed Tally exports, and `GET /audit-events/verify`.
+- **Outbound DLP:** a message to one vendor cannot include another party's phone, email, GSTIN, or account number.
+- **Access:** optional dashboard HTTP Basic auth, fail-closed backend API key outside local, trusted-host/security headers, and redacted logs.
 
 ## Architecture
 
@@ -73,6 +103,8 @@ WhatsApp / simulator / dashboard upload
            · GSTIN · GSTR-2B · blocked ITC (GLiClass) · duplicates · vendor match
   → LangGraph approval workflow (PostgreSQL checkpoints; pauses for a human)
   → PostgreSQL: approval runs, ledger, payments, reminders, audit events
+  → privacy: local redaction → encrypted media/text → HMAC audit chain
+  → reports: weekly / monthly / FY vendor purchases, GST, ageing and outstanding
   → dashboard + WhatsApp reply (Qwen phrasing → number check → Qwen3Guard)
 
 Payment CSV → parse → match (regex + GLiNER2 references + bge-m3 payer similarity)
@@ -91,10 +123,11 @@ Payment CSV → parse → match (regex + GLiNER2 references + bge-m3 payer simil
 | API | Python 3.14, FastAPI, Pydantic v2 |
 | Workflow | LangGraph with a PostgreSQL checkpointer for durable approval pauses |
 | Data | PostgreSQL with pgvector; SQL migrations in `db/migrations` |
+| Privacy | Local PII redaction, AES-GCM media/text encryption, HMAC audit chain, outbound DLP |
 | Documents and audio | PyMuPDF (PDF rendering), ffmpeg (voice notes) |
-| Messaging | Meta WhatsApp Cloud API and Twilio WhatsApp webhooks, with signature checks |
+| Messaging | Meta WhatsApp Cloud API, Twilio, Evolution API, and WAHA adapters, with signature checks |
 | Frontend | Next.js 15, React 19, TypeScript; no UI libraries |
-| Testing | pytest (190 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
+| Testing | pytest (324 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
 
 ## Demo
 
@@ -106,6 +139,8 @@ The demo runs inside the **LedgerFlow WhatsApp Simulator** in the dashboard, whi
 4. Send a part-payment CSV, or use **Simulate UPI payment**. LedgerFlow shows the remaining balance.
 5. Ask *"Iska payment pending hai kya?"*. The answer comes in Hinglish, built from database rows.
 6. Approve the reminder. Open the Audit Trail to see every decision with its reason.
+7. Open **Reports** to switch between this week, this month, and this FY; inspect GST, ageing, and vendor rows.
+8. Open **Settings → Privacy and integrity** to see encryption, retention, DLP, and the audit-chain result. Ask *"monthly report"* in the simulator for the WhatsApp version.
 
 **Collection reminders without a payment.** After an invoice is posted, type *"Send payment reminder"* (or *"Send payment reminder for INV-1205001"*). LedgerFlow works out the outstanding amount from the database: the full total if nothing was received, the total minus receipts after a part payment, and no reminder if the invoice is paid. It replies:
 
@@ -130,7 +165,16 @@ Get-ChildItem db/migrations/*.sql | Sort-Object Name | ForEach-Object {
 $env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m infer.seed
 ```
 
-**2. Configuration.** Copy `.env.example` to `.env` and set `SIE_API_KEY`. Never commit `.env`.
+**2. Configuration.** Copy `.env.example` to `.env` and set `SIE_API_KEY`. For anything beyond local demos, also set a 32-byte `PRIVACY_MASTER_KEY` (`openssl rand -base64 32`), `PRIVACY_ENCRYPTION_ENABLED=true`, and `API_KEY`. Never commit `.env`.
+
+**2b. Protect existing data (one-off).** If you are upgrading an existing database, encrypt its media and redact old message rows:
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe scripts\privacy_migrate_media.py --apply
+.\.venv\Scripts\python.exe scripts\privacy_redact_history.py --apply
+.\.venv\Scripts\python.exe scripts\privacy_maintenance.py   # dry-run retention report
+```
 
 **3. Warm the SIE models.** SIE scales idle models to zero, so start them before a demo:
 
@@ -172,11 +216,11 @@ cd frontend; npm install; npm run dev
 ## Verification
 
 ```powershell
-$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 190 tests
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 324 tests
 cd frontend; npm run lint; npm run build                            # types and production build
 ```
 
-The tests replace SIE with fake clients, so they run offline. They cover upload checks, extraction parsing, every validation rule, OCR evidence, HSN search and rerank, vendor and payment matching, reminders and translation checks, guardrail parsing, PII redaction, and the approval routes.
+The tests replace SIE with fake clients, so they run offline. They cover upload checks, extraction parsing, every validation rule, OCR evidence, HSN search and rerank, vendor and payment matching, reminders and translation checks, guardrail parsing, PII redaction, encryption/DLP, audit-chain and export integrity, vendor reports, TallyPrime vouchers/batches, and the approval routes.
 
 ## Key API routes
 
@@ -188,7 +232,15 @@ The tests replace SIE with fake clients, so they run offline. They cover upload 
 | `POST /reminders/{id}/approve` · `/reject` | Decide on a payment reminder; collection reminders are delivered on approval |
 | `POST /reminders/collection`, `GET /invoices/{number}/reminders` | Draft a collection reminder for a posted invoice; list an invoice's reminders |
 | `GET /runs`, `/runs/{id}`, `/invoices`, `/payments`, `/audit-events` | Data for the dashboard |
+| `GET /reports/summary` | Owner vendor report: purchases, payments, GST, outstanding, and ageing for week/month/FY |
+| `GET /audit-events/verify`, `GET /privacy/status` | Verify the audit chain; read privacy mode, retention, encryption, and DLP status |
 | `GET` / `POST /runs/{id}/tally-export` | Check eligibility and preview, or generate and store a TallyPrime voucher |
+| `GET` / `POST /runs/{id}/tally-debit-note` | Preview or create a Debit Note that reverses an approved invoice |
+| `GET` / `POST /payments/{id}/tally-export` | Preview or create a Payment voucher for a matched payment |
+| `GET /runs/{id}/tally-masters` | Companion `All Masters` XML that creates the ledgers/stock items the voucher needs |
+| `POST /tally-exports/batch`, `GET /tally-exports/batch` | Build/list one multi-voucher import file (date range or run IDs) |
+| `GET /tally-exports/batch/{id}/download` | Download a stored batch import file |
+| `GET` / `PUT /tally/stock-items` | List or map supplier line descriptions to Tally stock items (inventory vouchers) |
 | `GET /tally-exports/{id}/download`, `GET` / `PUT /tally/settings` | Download an export file; read or set the ledger mapping |
 | `POST /dev/chat/simulate`, `/dev/chat/simulate/upload` | WhatsApp Simulator |
 | `POST /webhook/whatsapp`, `/webhook/twilio/whatsapp` | Live WhatsApp providers |
@@ -197,12 +249,15 @@ The tests replace SIE with fake clients, so they run offline. They cover upload 
 
 ```text
 src/infer/adapters/   SIE models, file upload, PDF, voice, WhatsApp and Twilio
+src/infer/privacy/    PII redaction, tokenization, encryption, DLP, retention
 src/infer/rules/      Validation, matching, reminder, and reply rules
+src/infer/tally/      Vouchers, exports, masters, stock mappings, payments, debit notes
+src/infer/reports.py  Weekly/monthly/FY vendor report engine
 src/infer/graph/      LangGraph approval workflow
 src/infer/api.py      FastAPI routes
 db/migrations/        PostgreSQL schema
-frontend/             Next.js dashboard and WhatsApp Simulator
-scripts/              Demo data, SIE warm-up, utilities
+frontend/             Next.js dashboard, reports, and WhatsApp Simulator
+scripts/              Demo data, SIE warm-up, privacy maintenance, audit verification
 tests/                pytest suite
 ```
 
@@ -210,7 +265,11 @@ tests/                pytest suite
 
 - The HSN catalogue is a starter list of common headings, not the full CBIC master, and the mock GSTR-2B check uses a fixed list of GSTINs.
 - Marathi reminder translations currently fail the number check, so they are sent in English.
-- The dashboard has no sign-in yet; it is meant for local use.
+- Reverse-charge (RCM) purchases are detected but deliberately blocked from automatic export; the owner must review and enter them in TallyPrime manually.
+- Application-level encryption covers media, WhatsApp message bodies, and email. Structured business fields (invoice numbers, amounts, GSTIN) stay queryable for rules/Tally and rely on database/disk encryption and access control.
+- Vendor reports are on-demand only; there is no scheduler for automatic weekly/monthly pushes yet.
+- Dashboard access is optional HTTP Basic auth (`DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`). Add real user accounts before exposing it beyond a trusted operator.
+- Legacy audit/export rows created before migration 024 have no HMAC and are reported as `legacy` by the verifier.
 
 ## License
 

@@ -2,6 +2,8 @@ import json
 import urllib.request
 from pathlib import Path
 
+from infer.privacy.media import write_media
+
 
 class WhatsAppMediaError(RuntimeError):
     """Raised when Meta media metadata or bytes cannot be downloaded."""
@@ -36,5 +38,4 @@ def download_meta_media(
         raise WhatsAppMediaError("Could not download WhatsApp media bytes.") from error
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(content)
-    return destination
+    return write_media(destination, content)

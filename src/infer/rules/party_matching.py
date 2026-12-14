@@ -73,26 +73,34 @@ def match_party(
     match_threshold: float = 0.70,
     ambiguity_margin: float = 0.08,
     similarity=None,
+    retrieve=None,
 ) -> PartyMatchResult:
     """Match a supplier name to a known party.
 
-    When spelling-based matching finds nothing, ``similarity(name, parties)``
-    (embedding scores) may suggest a party. A semantic suggestion only ever
-    produces ``needs_clarification``; it never auto-matches.
+    Spelling matching runs first. If it finds nothing, ``retrieve(name, top_k)``
+    (pgvector candidates) may suggest a party, otherwise ``similarity(name,
+    parties)`` does. A semantic suggestion only ever produces
+    ``needs_clarification``; it never auto-matches.
     """
     result = _match_by_spelling(party_name, known_parties, match_threshold, ambiguity_margin)
-    if result.status != "not_found" or similarity is None or not known_parties:
+    if result.status != "not_found":
         return result
 
-    scores = similarity(party_name, known_parties)
-    if not scores:
+    candidates: list[PartyCandidate] | None = None
+    if retrieve is not None:
+        candidates = retrieve(party_name, 5)
+    if candidates is None and similarity is not None and known_parties:
+        scores = similarity(party_name, known_parties)
+        if scores:
+            candidates = [
+                PartyCandidate(name=name, score=score)
+                for name, score in scores.items()
+            ]
+    if not candidates:
         return result
-    ranked = sorted(
-        (PartyCandidate(name=name, score=score) for name, score in scores.items()),
-        key=lambda item: item.score,
-        reverse=True,
-    )
-    if ranked[0].score < SEMANTIC_SUGGESTION_THRESHOLD:
+
+    ranked = sorted(candidates, key=lambda item: item.score, reverse=True)
+    if not ranked or ranked[0].score < SEMANTIC_SUGGESTION_THRESHOLD:
         return result
     return PartyMatchResult(
         status="needs_clarification",

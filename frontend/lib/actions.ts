@@ -35,7 +35,19 @@ export function useApprovalActions() {
     (runId: string, label: string) =>
       guard(`run:${runId}`, async () => {
         const result = await api.approveRun(runId);
-        toast.success("Invoice approved", `${label} was posted to the ledger.`);
+        const auto = result.auto_export;
+        if (auto?.status === "blocked") {
+          toast.error(
+            "Approved, but the TallyPrime voucher is blocked",
+            auto.blockers?.[0] ?? "Review the export panel on the invoice.",
+          );
+        } else if (auto?.status === "skipped") {
+          toast.success("Invoice approved", `${label} was posted. TallyPrime: ${auto.reason ?? "skipped."}`);
+        } else if (auto?.file_name) {
+          toast.success("Invoice approved", `${label} was posted. TallyPrime voucher ready: ${auto.file_name}`);
+        } else {
+          toast.success("Invoice approved", `${label} was posted to the ledger.`);
+        }
         await refresh();
         return result;
       }),

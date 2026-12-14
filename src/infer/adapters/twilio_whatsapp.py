@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from infer.adapters.whatsapp_outbound import WhatsAppOutboundError
+from infer.privacy.media import write_media
 from infer.schemas.inbound import InboundMessage
 
 logger = logging.getLogger(__name__)
@@ -143,5 +144,4 @@ def download_twilio_media(
     except OSError as error:
         raise WhatsAppOutboundError("Could not download Twilio media.") from error
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(content)
-    return destination
+    return write_media(destination, content)

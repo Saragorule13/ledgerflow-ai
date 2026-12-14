@@ -470,6 +470,7 @@ const AUDIT_EVENT_META: Record<string, { title: string; category: ActivityCatego
 
 function runHref(runId: string): string | null {
   if (runId.startsWith("reminder-")) return "/payments";
+  if (runId.startsWith("payment-")) return "/payments";
   if (runId === "tally-settings") return "/settings#tally";
   return `/invoices/${encodeURIComponent(runId)}`;
 }

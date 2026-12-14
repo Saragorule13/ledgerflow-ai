@@ -19,9 +19,26 @@ DEFAULTS = {
     "sgst_ledger": "SGST {rate}%",
     "igst_ledger": "IGST {rate}%",
     "round_off_ledger": "Round Off",
+    "bank_ledger": "Bank Account",
+    "discount_ledger": "Discount",
+    "freight_ledger": "Freight",
+    "other_charges_ledger": "Other Charges",
+    "cess_ledger": "Cess",
 }
 
-LEDGER_FIELDS = ("voucher_type", "purchase_ledger", "cgst_ledger", "sgst_ledger", "igst_ledger", "round_off_ledger")
+LEDGER_FIELDS = (
+    "voucher_type",
+    "purchase_ledger",
+    "cgst_ledger",
+    "sgst_ledger",
+    "igst_ledger",
+    "round_off_ledger",
+    "bank_ledger",
+    "discount_ledger",
+    "freight_ledger",
+    "other_charges_ledger",
+    "cess_ledger",
+)
 
 
 @dataclass(frozen=True)
@@ -45,6 +62,11 @@ class LedgerMapping:
     sgst_ledger: MappedValue
     igst_ledger: MappedValue
     round_off_ledger: MappedValue
+    bank_ledger: MappedValue
+    discount_ledger: MappedValue
+    freight_ledger: MappedValue
+    other_charges_ledger: MappedValue
+    cess_ledger: MappedValue
 
     def defaults_used(self) -> list[str]:
         return [name for name, value in self.items() if value.is_default]
@@ -95,6 +117,11 @@ def resolve_mapping(settings: dict | None, supplier: dict | None, supplier_name:
         sgst_ledger=company_or_default("sgst_ledger"),
         igst_ledger=company_or_default("igst_ledger"),
         round_off_ledger=company_or_default("round_off_ledger"),
+        bank_ledger=company_or_default("bank_ledger"),
+        discount_ledger=company_or_default("discount_ledger"),
+        freight_ledger=company_or_default("freight_ledger"),
+        other_charges_ledger=company_or_default("other_charges_ledger"),
+        cess_ledger=company_or_default("cess_ledger"),
     )
 
 

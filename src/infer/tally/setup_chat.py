@@ -13,12 +13,14 @@ examples stay as typed, because they must match TallyPrime exactly.
 import re
 from dataclasses import dataclass, field
 
+from infer.chat_text import translate_cached
 from infer.rules.gst_rules import GSTIN_PATTERN
+from infer.rules.reply_rules import SUPPORTED_LANGUAGES
 from infer.tally.gst import state_name
 from infer.tally.mapping import DEFAULTS
 
 MAX_NAME_LENGTH = 100
-LANGUAGES = ("english", "hinglish", "hindi")
+LANGUAGES = SUPPORTED_LANGUAGES
 
 STEP_FIELDS = (
     "company_name",
@@ -269,11 +271,19 @@ _SAVE = {
 }
 _NO_SUPPLIERS = {"no", "nahi", "nahin", "none", "नहीं", "नही"}
 _LANGUAGE_COMMANDS = {
-    "english": "english",
-    "hinglish": "hinglish",
-    "hindi": "hindi",
+    **{language: language for language in LANGUAGES},
     "हिंदी": "hindi",
     "हिन्दी": "hindi",
+    "मराठी": "marathi",
+    "ગુજરાતી": "gujarati",
+    "বাংলা": "bengali",
+    "தமிழ்": "tamil",
+    "తెలుగు": "telugu",
+    "ಕನ್ನಡ": "kannada",
+    "മലയാളം": "malayalam",
+    "ਪੰਜਾਬੀ": "punjabi",
+    "ଓଡ଼ିଆ": "odia",
+    "اردو": "urdu",
 }
 _CONTROL = re.compile(r"[\x00-\x1f\x7f<>]")
 
@@ -285,8 +295,16 @@ def is_setup_request(text: str) -> bool:
 
 def t(language: str, key: str, **values) -> str:
     english, hinglish, hindi = TEXT[key]
+    language = (language or "english").lower()
     template = hindi if language == "hindi" else hinglish if language == "hinglish" else english
-    return template.format(**values) if values else template
+    text = template.format(**values) if values else template
+    if language not in {"english", "hinglish", "hindi"}:
+        translated = translate_cached(
+            english.format(**values) if values else english, language
+        )
+        if translated:
+            return translated
+    return text
 
 
 @dataclass

@@ -7,6 +7,7 @@ from infer.adapters.sie_client import (
     call_sie,
     model,
 )
+from infer.privacy.media import read_media
 
 # Whisper large-v3-turbo handles Hindi and Hinglish; Parakeet v3 covers
 # European languages only. Override with SIE_MODEL_SPEECH if needed.
@@ -24,7 +25,7 @@ def transcribe_voice_note(
     if not audio_path.is_file():
         raise TranscriptionError(f"Audio file not found: {audio_path}")
 
-    audio_bytes = audio_path.read_bytes()
+    audio_bytes = read_media(audio_path) if audio_path.suffix == ".enc" else audio_path.read_bytes()
     if not audio_bytes:
         raise TranscriptionError("Audio file is empty.")
 

@@ -13,6 +13,7 @@ from infer.adapters.sie_client import (
     model,
     optional_sie,
 )
+from infer.privacy.media import read_media
 
 MIN_USEFUL_CHARS = 20
 
@@ -22,7 +23,7 @@ def _text_from(result) -> str:
 
 
 def document_text(path: str | Path, mime_type: str) -> str | None:
-    content = Path(path).read_bytes()
+    content = read_media(path)
 
     if mime_type == "application/pdf":
         def read_pdf(sie):

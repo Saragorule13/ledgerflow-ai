@@ -36,8 +36,14 @@ class InvoiceCandidate(BaseModel):
     invoice_date: date | None = None
     currency: str = "INR"
     subtotal: Decimal = Field(ge=0)
+    discount_amount: Decimal = Field(default=Decimal(0), ge=0)
+    freight_amount: Decimal = Field(default=Decimal(0), ge=0)
+    other_charges_amount: Decimal = Field(default=Decimal(0), ge=0)
+    cess_amount: Decimal = Field(default=Decimal(0), ge=0)
     tax_amount: Decimal = Field(ge=0)
     total_amount: Decimal = Field(ge=0)
+    place_of_supply: str | None = None
+    reverse_charge: bool = False
     line_items: list[LineItem] = Field(default_factory=list)
     confidence: float = Field(ge=0, le=1)
     source: Literal["fake_fixture", "sie", "manual"]

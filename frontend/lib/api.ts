@@ -34,8 +34,14 @@ export type InvoiceCandidate = {
   invoice_date?: string | null;
   currency?: string;
   subtotal?: string;
+  discount_amount?: string;
+  freight_amount?: string;
+  other_charges_amount?: string;
+  cess_amount?: string;
   tax_amount?: string;
   total_amount?: string;
+  place_of_supply?: string | null;
+  reverse_charge?: boolean;
   line_items?: LineItem[];
   confidence?: number;
   source?: "sie" | "fake_fixture" | "manual" | string;
@@ -62,6 +68,25 @@ export type ApprovalRun = {
   sender_id: string | null;
   created_at: string;
   approved_at?: string | null;
+};
+
+/** Result of TALLY_AUTO_EXPORT on approval: a file, a skip, or blockers. */
+export type AutoExportResult = {
+  status?: "skipped" | "blocked";
+  reason?: string;
+  blockers?: string[];
+  exports?: TallyExport[];
+  export_id?: number;
+  file_name?: string;
+  size_bytes?: number;
+  sha256?: string;
+};
+
+export type ApproveRunResult = {
+  run_id: string;
+  status: string;
+  candidate?: InvoiceCandidate;
+  auto_export: AutoExportResult | null;
 };
 
 export type AuditEvent = {
@@ -208,7 +233,7 @@ export type PaymentSubmitResult = { payments: PaymentSubmitRow[] };
 
 export type ChatLanguage = "english" | "hinglish" | "hindi";
 
-export type ChatIntent = "tally_setup" | "onboarding" | "payment_reminder" | "vendor_report" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context" | "vendor_registration";
+export type ChatIntent = "tally_setup" | "onboarding" | "payment_reminder" | "vendor_report" | "period_report" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context" | "vendor_registration";
 
 export type ChatReply = {
   user_message: string;
@@ -242,7 +267,12 @@ export type TallyMapping = Record<
   | "cgst_ledger"
   | "sgst_ledger"
   | "igst_ledger"
-  | "round_off_ledger",
+  | "round_off_ledger"
+  | "bank_ledger"
+  | "discount_ledger"
+  | "freight_ledger"
+  | "other_charges_ledger"
+  | "cess_ledger",
   MappedValue
 >;
 
@@ -254,21 +284,44 @@ export type TallyExportSummary = {
   supplier_gstin: string | null;
   currency: string;
   subtotal: string;
+  discount_amount?: string;
+  freight_amount?: string;
+  other_charges_amount?: string;
+  cess_amount?: string;
   tax_amount: string;
   total_amount: string;
+  place_of_supply?: string;
+  reverse_charge?: boolean;
   voucher_type: string;
   tax_mode: "intra_state" | "inter_state";
   company_name: string | null;
+  inventory_mode?: boolean;
+  inventory_items?: { description: string; stock_item_name: string; unit: string; godown: string; quantity: string; amount: string }[];
+  unmapped_items?: string[];
   ledger_entries: { ledger: string; role: string; debit: string | null; credit: string | null }[];
   line_items: { description: string; hsn_code: string | null; quantity: string; unit_price: string; tax_rate: string; amount: string }[];
   mapping: TallyMapping;
   defaults_used: string[];
   experimental: boolean;
+  debit_note?: boolean;
+  reason?: string;
+  reversal_of?: string;
+  payment_id?: number;
+  utr?: string;
+  payer_name?: string;
+  payment_date?: string;
+  amount?: string;
+  match_status?: string;
+  matched_invoice_number?: string | null;
+  bank_ledger?: string;
+  party_ledger?: string;
+  bill_type?: string;
 };
 
 export type TallyExport = {
   export_id: number;
-  run_id: string;
+  /** Null for Payment and Debit Note exports, which are not approval runs. */
+  run_id: string | null;
   invoice_number: string;
   format: TallyFormat;
   file_name: string;
@@ -279,6 +332,8 @@ export type TallyExport = {
   created_by: string;
   created_at: string;
   download_url: string;
+  source_type?: "invoice" | "payment" | "debit_note";
+  source_id?: string;
   warnings?: string[];
 };
 
@@ -293,6 +348,56 @@ export type TallyPreview = {
   exports: TallyExport[];
 };
 
+export type TallyPaymentPreview = {
+  payment_id: number;
+  format: TallyFormat;
+  eligible: boolean;
+  blockers: string[];
+  warnings: string[];
+  mapping: TallyMapping;
+  preview: { file_name: string; size_bytes: number; sha256: string; summary: TallyExportSummary } | null;
+};
+
+export type TallyDebitNotePreview = {
+  run_id: string;
+  format: TallyFormat;
+  eligible: boolean;
+  blockers: string[];
+  warnings: string[];
+  mapping: TallyMapping;
+  preview: { file_name: string; size_bytes: number; sha256: string; summary: TallyExportSummary } | null;
+};
+
+export type TallyBatchExport = {
+  batch_export_id: number;
+  format: TallyFormat;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string;
+  run_ids: string[];
+  summary: Record<string, unknown> & { vouchers?: number; skipped?: unknown[] };
+  created_at: string;
+  download_url: string;
+};
+
+export type TallyBatchCreateResult = TallyBatchExport & {
+  exported: { run_id: string; invoice_number: string; total_amount: string; voucher_type: string; inventory_mode: boolean; warnings: string[] }[];
+  skipped: { run_id: string; invoice_number?: string; reason: string; export_id?: number; batch_export_id?: number }[];
+  warnings: string[];
+};
+
+export type TallyStockItem = {
+  id: number;
+  supplier_key: string;
+  item_key: string;
+  description: string | null;
+  stock_item_name: string;
+  unit: string;
+  godown: string;
+  hsn_code: string | null;
+};
+
 export type TallySettings = {
   company_name: string | null;
   company_gstin: string | null;
@@ -302,14 +407,117 @@ export type TallySettings = {
   sgst_ledger: string | null;
   igst_ledger: string | null;
   round_off_ledger: string | null;
+  bank_ledger: string | null;
+  discount_ledger: string | null;
+  freight_ledger: string | null;
+  other_charges_ledger: string | null;
+  cess_ledger: string | null;
   updated_at: string | null;
 };
 
 export type TallySupplierLedger = { supplier_key: string; supplier_name: string; supplier_ledger: string; purchase_ledger: string | null; updated_at: string };
 
+// --- Vendor reports --------------------------------------------------------
+
+export type ReportPeriod = "weekly" | "monthly" | "yearly";
+
+export type VendorReportPeriod = {
+  key: ReportPeriod;
+  label: string;
+  start: string;
+  end: string;
+  fy: string | null;
+};
+
+export type VendorReportTotals = {
+  invoice_count: number;
+  purchase_total: string;
+  taxable_value: string;
+  tax_amount: string;
+  cess_amount: string;
+  payments_received: string;
+  payment_count: number;
+  unmatched_payments: number;
+  unmatched_amount: string;
+  outstanding: string;
+  open_invoices: number;
+  overdue_amount: string;
+  overdue_invoices: number;
+  held: number;
+  pending: number;
+};
+
+export type VendorReportGst = {
+  cgst: string;
+  sgst: string;
+  igst: string;
+  unclassified: string;
+};
+
+export type VendorReportAgeing = {
+  current_0_30: string;
+  days_31_60: string;
+  days_61_90: string;
+  days_90_plus: string;
+};
+
+export type VendorReportRow = {
+  key: string;
+  name: string;
+  gstin: string | null;
+  invoice_count: number;
+  purchase_total: string;
+  taxable_value: string;
+  tax_amount: string;
+  cess_amount: string;
+  payments_received: string;
+  payment_count: number;
+  unmatched_payments: number;
+  outstanding: string;
+  due_invoices: number;
+  oldest_due_days: number;
+  held: number;
+  pending: number;
+  pending_value: string;
+  last_activity: string | null;
+};
+
+export type VendorReport = {
+  period: VendorReportPeriod;
+  as_of: string;
+  generated_at: string;
+  totals: VendorReportTotals;
+  gst: VendorReportGst;
+  ageing: VendorReportAgeing;
+  vendors: VendorReportRow[];
+  warnings: string[];
+};
+
+export type PrivacyStatus = {
+  mode: "balanced" | "strict" | "off";
+  encryption_enabled: boolean;
+  key_version: string;
+  media_retention_days: number;
+  message_retention_days: number;
+  audit_retention_days: number;
+  dlp_enabled: boolean;
+  audit_chain: {
+    valid: boolean;
+    checked?: number;
+    legacy?: number;
+    first_invalid?: number | null;
+    error?: string;
+  };
+};
+
 /** Browser URL for a stored export file (through the /backend proxy). */
 export function tallyDownloadUrl(exportId: number): string {
   return `${API_BASE}/tally-exports/${exportId}/download`;
+}
+
+/** Browser URL for a stored multi-voucher batch file. */
+export function tallyBatchDownloadUrl(batchId: number): string {
+  return `${API_BASE}/tally-exports/batch/${batchId}/download`;
 }
 
 // ---------------------------------------------------------------------------
@@ -458,7 +666,7 @@ export const api = {
   inbox: () => request<{ messages: InboxMessage[] }>("/dev/whatsapp/inbox").then((body) => body.messages ?? []),
   contacts: () => request<{ contacts: WhatsAppContact[] }>("/dev/whatsapp/contacts").then((body) => body.contacts ?? []),
 
-  approveRun: (runId: string) => postJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/approve`),
+  approveRun: (runId: string) => postJson<ApproveRunResult>(`/runs/${encodeURIComponent(runId)}/approve`),
   rejectRun: (runId: string) => postJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/reject`),
   overrideRun: (runId: string, reason: string) =>
     postJson<{ run_id: string; status: string }>(`/runs/${encodeURIComponent(runId)}/override`, { reason }),
@@ -482,9 +690,28 @@ export const api = {
     postJson<TallyExport>(`/runs/${encodeURIComponent(runId)}/tally-export`, { format }),
   tallyExport: (exportId: number) => request<TallyExport>(`/tally-exports/${exportId}`),
   tallySettings: () =>
-    request<{ settings: TallySettings; defaults: Record<string, string>; suppliers: TallySupplierLedger[] }>("/tally/settings"),
+    request<{ settings: TallySettings; defaults: Record<string, string>; suppliers: TallySupplierLedger[]; stock_items: TallyStockItem[] }>("/tally/settings"),
   saveTallySettings: (settings: Partial<TallySettings>) =>
     putJson<{ settings: TallySettings; defaults: Record<string, string> }>("/tally/settings", settings),
   saveTallySupplier: (supplier: { supplier_name: string; supplier_ledger: string; purchase_ledger?: string | null }) =>
     putJson<{ suppliers: TallySupplierLedger[] }>("/tally/suppliers", supplier),
+  saveTallyStockItem: (item: { item_description: string; stock_item_name: string; supplier_name?: string; unit?: string; godown?: string; hsn_code?: string | null }) =>
+    putJson<{ stock_item: TallyStockItem; stock_items: TallyStockItem[] }>("/tally/stock-items", item),
+  paymentTallyPreview: (paymentId: number, format: TallyFormat = "xml") =>
+    request<TallyPaymentPreview>(`/payments/${paymentId}/tally-export?format=${format}`),
+  createPaymentTallyExport: (paymentId: number, format: TallyFormat = "xml") =>
+    postJson<TallyExport>(`/payments/${paymentId}/tally-export`, { format }),
+  debitNotePreview: (runId: string, format: TallyFormat = "xml") =>
+    request<TallyDebitNotePreview>(`/runs/${encodeURIComponent(runId)}/tally-debit-note?format=${format}`),
+  createDebitNote: (runId: string, reason: string, format: TallyFormat = "xml") =>
+    postJson<TallyExport>(`/runs/${encodeURIComponent(runId)}/tally-debit-note`, { reason, format }),
+  tallyBatches: (limit = 100) => request<{ batch_exports: TallyBatchExport[] }>(`/tally-exports/batch?limit=${limit}`),
+  createTallyBatch: (payload: { since?: string | null; until?: string | null; format?: TallyFormat; limit?: number; force?: boolean }) =>
+    postJson<TallyBatchCreateResult>("/tally-exports/batch", payload),
+  tallyBatchDownloadUrl: (batchId: number) => tallyBatchDownloadUrl(batchId),
+  reportSummary: (period: ReportPeriod, asOf?: string) =>
+    request<VendorReport>(
+      `/reports/summary?period=${period}${asOf ? `&as_of=${asOf}` : ""}`,
+    ),
+  privacyStatus: () => request<PrivacyStatus>("/privacy/status"),
 };

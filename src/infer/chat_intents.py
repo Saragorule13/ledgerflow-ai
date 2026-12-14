@@ -9,10 +9,13 @@ from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from infer.adapters.sie_responder import generate_invoice_reply
+from infer.adapters.sie_translate import translate as translate_text
+from infer.reports import generate_vendor_report, parse_report_period, report_text
 
 ChatIntent = Literal[
     "payment_reminder",
     "vendor_report",
+    "period_report",
     "unmatched_payments",
     "payment_status",
     "explain_invoice",
@@ -35,6 +38,9 @@ RULE_LABELS = {
 
 def detect_chat_intent(normalized: str) -> ChatIntent | None:
     """Map a casefolded message to a data-backed intent, if any."""
+    # Checked first: "report this month" is a period report, not a vendor issue.
+    if parse_report_period(normalized) is not None:
+        return "period_report"
     # Checked first: "send a payment reminder" must not read as a status question.
     if any(word in normalized for word in ("remind", "yaad dila", "follow up", "follow-up", "chase", "tagada")):
         return "payment_reminder"
@@ -121,12 +127,46 @@ def failed_rules(rule_results: list[dict]) -> list[dict]:
     ]
 
 
+_TRANSLATION_CACHE: dict[tuple[str, str], str] = {}
+
+
+def _translated(text: str, language: str) -> str | None:
+    """Translate an English template, caching successes.
+
+    ``translate`` returns None when SIE is unavailable or when the translation
+    changes a number, so callers can fall back to English. Failures are not
+    cached, so a cold model can recover later in the session.
+    """
+    key = (language.lower(), text)
+    if key in _TRANSLATION_CACHE:
+        return _TRANSLATION_CACHE[key]
+    translated = translate_text(text, language)
+    if translated:
+        _TRANSLATION_CACHE[key] = translated
+    return translated
+
+
 def _pick(language: str, english: str, hinglish: str, hindi: str) -> str:
+    language = (language or "english").lower()
     if language == "hindi":
         return hindi
     if language == "hinglish":
         return hinglish
+    if language != "english":
+        translated = _translated(english, language)
+        if translated:
+            return translated
     return english
+
+
+def localize(
+    language: str,
+    english: str,
+    hinglish: str | None = None,
+    hindi: str | None = None,
+) -> str:
+    """Localize a dynamic string built by a caller (English source)."""
+    return _pick(language, english, hinglish or english, hindi or english)
 
 
 def conversational_greeting(language: str) -> str:
@@ -141,9 +181,9 @@ def conversational_greeting(language: str) -> str:
 def conversational_help(language: str) -> str:
     return _pick(
         language,
-        "I can help with:\n• invoice extraction and checks\n• payment matching and balances\n• reminders that wait for approval\n• TallyPrime exports\n\nTry PENDING, STATUS, or send an invoice.",
-        "Main help kar sakta hoon:\n• invoice details aur checks\n• payment matching aur baaki balance\n• approval ke baad reminders\n• TallyPrime export\n\nPENDING, STATUS likho ya invoice bhejo.",
-        "मैं मदद कर सकता हूँ:\n• इनवॉइस विवरण और जाँच\n• भुगतान मिलान और बाकी राशि\n• मंज़ूरी के बाद रिमाइंडर\n• TallyPrime एक्सपोर्ट\n\nPENDING, STATUS लिखें या इनवॉइस भेजें।",
+        "I can help with:\n• invoice extraction and checks\n• payment matching and balances\n• reminders that wait for approval\n• TallyPrime exports\n• weekly, monthly, and yearly vendor reports\n\nTry PENDING, STATUS, or send an invoice.",
+        "Main help kar sakta hoon:\n• invoice details aur checks\n• payment matching aur baaki balance\n• approval ke baad reminders\n• TallyPrime export\n• weekly, monthly aur yearly vendor reports\n\nPENDING, STATUS likho ya invoice bhejo.",
+        "मैं मदद कर सकता हूँ:\n• इनवॉइस विवरण और जाँच\n• भुगतान मिलान और बाकी राशि\n• मंज़ूरी के बाद रिमाइंडर\n• TallyPrime एक्सपोर्ट\n• साप्ताहिक, मासिक और वार्षिक वेंडर रिपोर्ट\n\nPENDING, STATUS लिखें या इनवॉइस भेजें।",
     )
 
 
@@ -191,7 +231,7 @@ def conversational_pending(language: str, items: list[dict]) -> str:
         "Ready ho to approval queue khol lo.",
         "तैयार हों तो approval queue खोलें।",
     )
-    return "\n".join((header, lines, footer))
+    return f"{header}\n{lines}\n{footer}"
 
 
 def answer_supplier_context(context: dict, language: str) -> tuple[str, dict]:
@@ -365,6 +405,24 @@ def answer_payment_status(
     }
 
 
+def _rejection_reason(run: dict) -> str:
+    """Why a run was rejected: the audit event first, then failed checks."""
+    for event in run.get("audit_events") or []:
+        if event.get("event_type") == "invoice_rejected":
+            payload = event.get("payload") or {}
+            reason = payload.get("reason")
+            if reason == "operator_rejected":
+                return "An operator rejected it after review."
+            if reason:
+                return str(reason)
+    failures = failed_rules(run.get("rule_results") or [])
+    if failures:
+        return "The checks that failed were: " + "; ".join(
+            f"{item['rule']}: {item['reason']}" for item in failures[:3]
+        ) + "."
+    return "The checks had passed; an operator chose not to post it."
+
+
 def answer_explain_invoice(run: dict | None, language: str) -> tuple[str, dict]:
     if run is None:
         reply = _pick(
@@ -397,14 +455,53 @@ def answer_explain_invoice(run: dict | None, language: str) -> tuple[str, dict]:
         )
         return reply, data
 
-    if not failures:
-        reply = _pick(
+    if run["status"] == "rejected":
+        reason = _rejection_reason(run)
+        fallback = localize(
             language,
-            f"{invoice_number} from {supplier} is {run['status'].replace('_', ' ')}.",
-            f"{supplier} ka {invoice_number} abhi {run['status'].replace('_', ' ')} hai.",
-            f"{supplier} का {invoice_number} अभी {run['status'].replace('_', ' ')} है।",
+            f"{invoice_number} from {supplier} was rejected. {reason}\n"
+            "The invoice was not posted to the ledger.",
+            f"{invoice_number} ({supplier}) reject ho gaya. {reason}\n"
+            "Invoice ledger mein post nahi hua.",
+            f"{invoice_number} ({supplier}) अस्वीकृत हुआ। {reason}\n"
+            "इनवॉइस लेजर में दर्ज नहीं हुआ।",
         )
-        return reply, data
+        return generate_invoice_reply(
+            {
+                "event": "invoice_rejected_explanation",
+                "invoice_number": invoice_number,
+                "supplier_name": supplier,
+                "status": "rejected",
+                "reason": reason,
+                "failed_rules": failures[:4],
+            },
+            language,
+            fallback,
+        ), data
+
+    if not failures:
+        status_text = run["status"].replace("_", " ")
+        if run["status"] == "posted":
+            fallback = localize(
+                language,
+                f"{invoice_number} from {supplier} is posted. No validation problem was found.",
+                f"{invoice_number} ({supplier}) post ho gaya. Koi validation problem nahi mila.",
+                f"{invoice_number} ({supplier}) दर्ज हो गया। कोई जाँच समस्या नहीं मिली।",
+            )
+        else:
+            fallback = localize(
+                language, f"{invoice_number} from {supplier} is {status_text}."
+            )
+        return generate_invoice_reply(
+            {
+                "event": "invoice_status",
+                "invoice_number": invoice_number,
+                "supplier_name": supplier,
+                "status": run["status"],
+            },
+            language,
+            fallback,
+        ), data
 
     reasons = "\n".join(f"• {item['rule']}: {item['reason']}" for item in failures[:4])
     header = _pick(
@@ -430,6 +527,12 @@ def answer_explain_invoice(run: dict | None, language: str) -> tuple[str, dict]:
         language,
         fallback,
     ), data
+
+
+def answer_period_report(period: str | None, language: str) -> tuple[str, dict]:
+    """Owner-facing weekly/monthly/yearly vendor report."""
+    report = generate_vendor_report(period or "monthly")
+    return report_text(report, language), {"report": report}
 
 
 def answer_vendor_report(run: dict | None, language: str) -> tuple[str, dict]:

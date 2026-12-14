@@ -13,6 +13,7 @@ from infer.adapters.sie_client import (
     model,
     optional_sie,
 )
+from infer.privacy.tokens import TokenMap
 
 # LedgerFlow language name -> MADLAD-400 target tag.
 LANGUAGE_CODES = {
@@ -57,6 +58,9 @@ def translate(text: str, language: str) -> str | None:
     if code is None or not text.strip():
         return None
 
+    original = text
+    token_map = TokenMap()
+    text = token_map.tokenize(text)
     # MADLAD tends to drop later sentences of a multi-sentence input, so
     # translate one sentence at a time.
     sentences = [part for part in _SENTENCE_END.split(text.strip()) if part]
@@ -75,6 +79,9 @@ def translate(text: str, language: str) -> str | None:
         return " ".join(part for part in parts if part)
 
     translated = optional_sie("translation", request, "")
-    if not translated or not numbers_preserved(text, translated):
+    if not translated or not token_map.all_tokens_present(translated):
         return None
-    return translated
+    restored = token_map.restore(translated)
+    if not numbers_preserved(original, restored):
+        return None
+    return restored

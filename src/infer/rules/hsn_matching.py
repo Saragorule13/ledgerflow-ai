@@ -84,6 +84,7 @@ CATALOG_BY_DESCRIPTION = {item["description"]: item["code"] for item in HSN_CATA
 MATCH_SOURCE_LABELS = {
     "sie_rerank": "SIE-reranked",
     "sie_search": "SIE semantic search",
+    "pgvector": "vector index",
     "catalog": "catalogue",
 }
 
@@ -163,12 +164,14 @@ def validate_hsn_predictions(
     minimum_score: float = 0.25,
     reranker=None,
     similarity=None,
+    retrieve=None,
 ) -> HSNMatchResult:
     """Check each extracted HSN code against the best description match.
 
-    Candidates come from semantic search when ``similarity`` is available,
-    otherwise from token matching. ``reranker`` then reorders them; if it
-    returns None (SIE unavailable) the retrieval order is kept.
+    Candidates come from the pgvector index when ``retrieve`` is available,
+    otherwise semantic search, otherwise token matching. ``reranker`` then
+    reorders them; if it returns None (SIE unavailable) the retrieval order is
+    kept.
     """
     if not invoice.line_items:
         return HSNMatchResult(
@@ -182,7 +185,9 @@ def validate_hsn_predictions(
 
     for item in invoice.line_items:
         matches = None
-        if similarity is not None:
+        if retrieve is not None:
+            matches = retrieve(item.description, 5)
+        if matches is None and similarity is not None:
             matches = semantic_search_hsn(item.description, similarity)
         if matches is None:
             matches = search_hsn(item.description)

@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from infer.privacy.media import write_media
 from infer.schemas.invoice import NormalizedInput
 
 
@@ -63,8 +64,7 @@ def store_upload(
     media_root.mkdir(parents=True, exist_ok=True)
 
     stored_name = f"{uuid4()}{extension}"
-    stored_path = media_root / stored_name
-    stored_path.write_bytes(content)
+    stored_path = write_media(media_root / stored_name, content)
 
     return NormalizedInput(
         source_type=source_type,

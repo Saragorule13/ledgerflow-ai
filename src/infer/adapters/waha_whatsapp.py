@@ -9,6 +9,7 @@ from typing import Any
 
 from infer.adapters.whatsapp_media import WhatsAppMediaError
 from infer.adapters.whatsapp_outbound import WhatsAppOutboundError
+from infer.privacy.media import write_media
 from infer.schemas.inbound import InboundMessage
 
 logger = logging.getLogger(__name__)
@@ -125,8 +126,7 @@ def download_waha_media(
         raise WhatsAppMediaError("Could not download WAHA media.") from error
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_bytes(content)
-    return destination
+    return write_media(destination, content)
 
 
 def verify_waha_secret(provided: str | None, expected: str | None) -> bool:

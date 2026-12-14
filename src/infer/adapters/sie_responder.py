@@ -7,10 +7,12 @@ from infer.adapters.sie_client import (
     CORE_PROVISION_TIMEOUT_S,
     SIEUnavailableError,
     call_sie,
+    enrichments_enabled,
     model,
     sie_configured,
 )
 from infer.adapters.sie_guard import check_reply_safety
+from infer.privacy.tokens import TokenMap
 
 logger = logging.getLogger(__name__)
 SIE_RESPONSE_MODEL = model("reply")
@@ -57,9 +59,11 @@ def generate_invoice_reply(
     reply contains a number that is not in ``facts``, or when the guardrail
     model flags the reply as unsafe.
     """
-    if not sie_configured():
+    if not sie_configured() or not enrichments_enabled():
         return fallback
 
+    token_map = TokenMap()
+    safe_facts = token_map.tokenize(json.dumps(facts, ensure_ascii=False))
     prompt = (
         "You are LedgerFlow, a concise WhatsApp accounting assistant. "
         "Write one natural reply using only the verified facts below. "
@@ -68,7 +72,7 @@ def generate_invoice_reply(
         "Sound warm and conversational, not robotic. State the result first and give one clear next action when appropriate. "
         "Do not use generic phrases such as 'I understand' when you can answer directly. "
         f"Preferred language: {language}. Hinglish means conversational Hindi written in Latin script, not formal Hindi transliteration.\n\n"
-        f"Verified facts:\n{json.dumps(facts, ensure_ascii=False)}"
+        f"Verified facts:\n{safe_facts}"
     )
     try:
         result = call_sie(
@@ -97,6 +101,10 @@ def generate_invoice_reply(
 
     if not message or len(message) > 350:
         return fallback
+    if not token_map.all_tokens_present(message):
+        logger.warning("SIE reply dropped a privacy placeholder; using deterministic reply.")
+        return fallback
+    message = token_map.restore(message)
     if not numbers_match_facts(message, facts):
         logger.warning("SIE reply contained a number not in the facts; using deterministic reply.")
         return fallback

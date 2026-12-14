@@ -14,7 +14,7 @@ import { KeyValue } from "../ui/Layout";
 import { ActivityTimeline, type TimelineEntry } from "./ActivityTimeline";
 import { RunActions } from "./ApprovalActions";
 import { RuleResultList } from "./RuleResultList";
-import { TallyExportPanel } from "./TallyExport";
+import { TallyDebitNotePanel, TallyExportPanel } from "./TallyExport";
 
 export function InvoicePreview({ preview }: { preview: FilePreview | null }) {
   if (!preview) {
@@ -205,6 +205,8 @@ export function InvoiceDetail({
             </KeyValue>
             <KeyValue label="Invoice date">{formatDate(candidate.invoice_date)}</KeyValue>
             <KeyValue label="Currency">{candidate.currency ?? "INR"}</KeyValue>
+            {candidate.place_of_supply && <KeyValue label="Place of supply">{candidate.place_of_supply}</KeyValue>}
+            {candidate.reverse_charge && <KeyValue label="Reverse charge">Yes — manual review</KeyValue>}
             <KeyValue label="Run ID" mono>
               {shortId(detail.run_id)}
             </KeyValue>
@@ -214,10 +216,34 @@ export function InvoiceDetail({
               <dt>Subtotal</dt>
               <dd>{formatINR(candidate.subtotal)}</dd>
             </div>
+            {candidate.discount_amount && candidate.discount_amount !== "0.00" && (
+              <div>
+                <dt>Discount</dt>
+                <dd>−{formatINR(candidate.discount_amount)}</dd>
+              </div>
+            )}
+            {candidate.freight_amount && candidate.freight_amount !== "0.00" && (
+              <div>
+                <dt>Freight</dt>
+                <dd>{formatINR(candidate.freight_amount)}</dd>
+              </div>
+            )}
+            {candidate.other_charges_amount && candidate.other_charges_amount !== "0.00" && (
+              <div>
+                <dt>Other charges</dt>
+                <dd>{formatINR(candidate.other_charges_amount)}</dd>
+              </div>
+            )}
             <div>
               <dt>Tax (GST)</dt>
               <dd>{formatINR(candidate.tax_amount)}</dd>
             </div>
+            {candidate.cess_amount && candidate.cess_amount !== "0.00" && (
+              <div>
+                <dt>CESS</dt>
+                <dd>{formatINR(candidate.cess_amount)}</dd>
+              </div>
+            )}
             <div className="totals-total">
               <dt>Total</dt>
               <dd>{formatINR(candidate.total_amount)}</dd>
@@ -295,6 +321,7 @@ export function InvoiceDetail({
       </div>
 
       {detail.status === "posted" && <TallyExportPanel runId={detail.run_id} />}
+      {detail.status === "posted" && <TallyDebitNotePanel runId={detail.run_id} />}
 
       {showActions && (detail.status === "needs_approval" || detail.status === "held") && (
         <div className="invoice-detail-actions">
