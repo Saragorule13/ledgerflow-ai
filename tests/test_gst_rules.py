@@ -1,6 +1,9 @@
 from decimal import Decimal
 
+from infer.config import get_settings
 from infer.rules.gst_rules import (
+    DEMO_NEW_SUPPLIER_REASON,
+    demo_new_suppliers_allowed,
     validate_blocked_categories,
     validate_gstin_format,
     validate_mock_gstr_2b,
@@ -72,6 +75,57 @@ def test_demo_vendor_gstins_pass_format_and_split_on_2b():
     assert validate_gstin_format(joshi).status == "pass"
     assert validate_mock_gstr_2b(patil).status == "pass"
     assert validate_mock_gstr_2b(joshi).status == "hold"
+
+
+def test_invalid_gstin_is_held_even_when_demo_new_supplier_is_enabled():
+    result = validate_mock_gstr_2b(
+        make_invoice(gstin="NOT-A-GSTIN"),
+        demo_allow_new_suppliers=True,
+    )
+    assert result.status == "hold"
+    assert "invalid" in result.reason.lower()
+
+
+def test_seeded_gstin_still_passes_with_demo_new_supplier_enabled():
+    result = validate_mock_gstr_2b(
+        make_invoice(gstin="27AAJFP4821K1Z9"),
+        demo_allow_new_suppliers=True,
+    )
+    assert result.status == "pass"
+    assert result.reason == "Supplier invoice is present in the mock GSTR-2B dataset."
+
+
+def test_new_valid_gstin_passes_with_demo_reason():
+    result = validate_mock_gstr_2b(
+        make_invoice(gstin="27AAKPK1234K1Z5"),
+        demo_allow_new_suppliers=True,
+    )
+    assert result.status == "pass"
+    assert result.reason == DEMO_NEW_SUPPLIER_REASON
+    assert "Demo mode" in result.reason
+    assert "live GSTR-2B verification is not connected" in result.reason
+
+
+def test_new_valid_gstin_is_held_when_demo_bypass_is_disabled():
+    result = validate_mock_gstr_2b(
+        make_invoice(gstin="27AAKPK1234K1Z5"),
+        demo_allow_new_suppliers=False,
+    )
+    assert result.status == "hold"
+    assert "not present in the mock GSTR-2B" in result.reason
+
+
+def test_demo_new_supplier_flag_is_ignored_outside_demo_environments(monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "demo_allow_new_suppliers", True)
+    monkeypatch.setattr(settings, "app_env", "production")
+    assert demo_new_suppliers_allowed() is False
+
+    monkeypatch.setattr(settings, "app_env", "local")
+    assert demo_new_suppliers_allowed() is True
+
+    monkeypatch.setattr(settings, "demo_allow_new_suppliers", False)
+    assert demo_new_suppliers_allowed() is False
 
 
 def test_blocked_category_is_held():

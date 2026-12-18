@@ -25,6 +25,17 @@ def test_candidate_hash_is_stable_and_sensitive():
     assert candidate_hash({"a": 1}) != candidate_hash({"a": 2})
 
 
+def test_held_invoice_requires_recorded_override(monkeypatch):
+    held = _run(status="held")
+    monkeypatch.setattr(api, "get_approval_run", lambda run_id: held)
+
+    with pytest.raises(HTTPException) as blocked:
+        api.approve_fake_invoice("run-1", override=True)
+
+    assert blocked.value.status_code == 409
+    assert "/runs/run-1/override" in blocked.value.detail
+
+
 def test_stale_candidate_is_not_approved(monkeypatch):
     stale = _run(candidate_hash=candidate_hash({"invoice_number": "INV-OLD"}))
     monkeypatch.setattr(api, "get_approval_run", lambda run_id: stale)

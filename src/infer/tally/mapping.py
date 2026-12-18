@@ -20,6 +20,7 @@ DEFAULTS = {
     "igst_ledger": "IGST {rate}%",
     "round_off_ledger": "Round Off",
     "bank_ledger": "Bank Account",
+    "cash_ledger": "Cash",
     "discount_ledger": "Discount",
     "freight_ledger": "Freight",
     "other_charges_ledger": "Other Charges",
@@ -34,6 +35,7 @@ LEDGER_FIELDS = (
     "igst_ledger",
     "round_off_ledger",
     "bank_ledger",
+    "cash_ledger",
     "discount_ledger",
     "freight_ledger",
     "other_charges_ledger",
@@ -63,6 +65,7 @@ class LedgerMapping:
     igst_ledger: MappedValue
     round_off_ledger: MappedValue
     bank_ledger: MappedValue
+    cash_ledger: MappedValue
     discount_ledger: MappedValue
     freight_ledger: MappedValue
     other_charges_ledger: MappedValue
@@ -118,6 +121,7 @@ def resolve_mapping(settings: dict | None, supplier: dict | None, supplier_name:
         igst_ledger=company_or_default("igst_ledger"),
         round_off_ledger=company_or_default("round_off_ledger"),
         bank_ledger=company_or_default("bank_ledger"),
+        cash_ledger=company_or_default("cash_ledger"),
         discount_ledger=company_or_default("discount_ledger"),
         freight_ledger=company_or_default("freight_ledger"),
         other_charges_ledger=company_or_default("other_charges_ledger"),

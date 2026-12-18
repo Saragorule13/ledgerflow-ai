@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from infer.config import get_settings
 from infer.schemas.invoice import InvoiceCandidate
 
 
@@ -15,6 +16,34 @@ class GSTRuleResult(BaseModel):
 GSTIN_PATTERN = re.compile(
     r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$"
 )
+
+DEMO_NEW_SUPPLIER_REASON = (
+    "Demo mode: new supplier accepted; live GSTR-2B verification is not connected."
+)
+DEMO_SUPPLIER_ENVIRONMENTS = {"local", "development", "demo", "test"}
+
+
+def demo_new_suppliers_allowed() -> bool:
+    settings = get_settings()
+    if not settings.demo_allow_new_suppliers:
+        return False
+    return settings.app_env.casefold() in DEMO_SUPPLIER_ENVIRONMENTS
+
+
+def demo_new_supplier_bypass(
+    invoice: InvoiceCandidate, allow_new_suppliers: bool | None = None
+) -> bool:
+    allowed = (
+        demo_new_suppliers_allowed()
+        if allow_new_suppliers is None
+        else allow_new_suppliers
+    )
+    if not allowed:
+        return False
+    gstin = str(invoice.supplier_gstin or "").strip().upper()
+    return bool(
+        GSTIN_PATTERN.fullmatch(gstin) and gstin not in MOCK_GSTR_2B_GSTINS
+    )
 
 # Demo-only data. This is not a live GSTR-2B lookup.
 MOCK_GSTR_2B_GSTINS = {
@@ -61,23 +90,48 @@ def validate_gstin_format(
 
 def validate_mock_gstr_2b(
     invoice: InvoiceCandidate,
+    *,
+    demo_allow_new_suppliers: bool | None = None,
 ) -> GSTRuleResult:
-    gstin = invoice.supplier_gstin
+    allowed = (
+        demo_new_suppliers_allowed()
+        if demo_allow_new_suppliers is None
+        else demo_allow_new_suppliers
+    )
+    raw_gstin = invoice.supplier_gstin
+    gstin = str(raw_gstin or "").strip().upper()
 
-    if gstin not in MOCK_GSTR_2B_GSTINS:
+    if not gstin or not GSTIN_PATTERN.fullmatch(gstin):
         return GSTRuleResult(
             rule_name="gstr_2b_presence",
             status="hold",
             reason=(
-                "Supplier invoice is not present in the mock "
-                "GSTR-2B dataset."
+                f"GSTIN format is invalid or missing ({raw_gstin or 'missing'}); "
+                "GSTR-2B presence cannot be verified."
             ),
+        )
+
+    if gstin in MOCK_GSTR_2B_GSTINS:
+        return GSTRuleResult(
+            rule_name="gstr_2b_presence",
+            status="pass",
+            reason="Supplier invoice is present in the mock GSTR-2B dataset.",
+        )
+
+    if allowed:
+        return GSTRuleResult(
+            rule_name="gstr_2b_presence",
+            status="pass",
+            reason=DEMO_NEW_SUPPLIER_REASON,
         )
 
     return GSTRuleResult(
         rule_name="gstr_2b_presence",
-        status="pass",
-        reason="Supplier invoice is present in the mock GSTR-2B dataset.",
+        status="hold",
+        reason=(
+            "Supplier invoice is not present in the mock "
+            "GSTR-2B dataset."
+        ),
     )
 
 

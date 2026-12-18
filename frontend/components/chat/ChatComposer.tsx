@@ -1,18 +1,33 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Icon } from "../ui/Icon";
+import { Icon, type IconName } from "../ui/Icon";
 
 export const SUGGESTED_PROMPTS = [
   "Show pending invoices",
   "Check payment status",
+  "Record payment",
   "Upload invoice",
   "Show unmatched payments",
   "Explain this invoice",
   "Export to TallyPrime",
+  "Push to Zoho Books",
   "Set up TallyPrime",
   "Send payment reminder",
 ] as const;
+
+const PROMPT_ICONS: Record<(typeof SUGGESTED_PROMPTS)[number], IconName> = {
+  "Show pending invoices": "approvals",
+  "Check payment status": "rupee",
+  "Record payment": "rupee",
+  "Upload invoice": "upload",
+  "Show unmatched payments": "search",
+  "Explain this invoice": "info",
+  "Export to TallyPrime": "download",
+  "Push to Zoho Books": "download",
+  "Set up TallyPrime": "settings",
+  "Send payment reminder": "bell",
+};
 
 const EMOJI = ["👍", "🙏", "✅", "📄", "💰", "⏳", "😊", "❓"];
 
@@ -34,8 +49,15 @@ export function ChatComposer({
   const documentInput = useRef<HTMLInputElement>(null);
   const voiceInput = useRef<HTMLInputElement>(null);
   const csvInput = useRef<HTMLInputElement>(null);
-  const textInput = useRef<HTMLInputElement>(null);
+  const textInput = useRef<HTMLTextAreaElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = textInput.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 132)}px`;
+  }, [draft]);
 
   useEffect(() => {
     if (!menu) return;
@@ -66,20 +88,22 @@ export function ChatComposer({
 
   return (
     <div className="composer" ref={wrapper}>
-      <div className="prompt-row" aria-label="Suggested prompts">
-        {SUGGESTED_PROMPTS.map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            className="prompt-chip"
-            disabled={busy || disabled}
-            onClick={() => (prompt === "Upload invoice" ? documentInput.current?.click() : onSendText(prompt))}
-          >
-            {prompt === "Upload invoice" && <Icon name="upload" size={12} />}
-            {prompt}
-          </button>
-        ))}
-      </div>
+      {draft.trim().length === 0 && (
+        <div className="prompt-row" aria-label="Suggested prompts">
+          {SUGGESTED_PROMPTS.map((prompt) => (
+            <button
+              key={prompt}
+              type="button"
+              className="prompt-chip"
+              disabled={busy || disabled}
+              onClick={() => (prompt === "Upload invoice" ? documentInput.current?.click() : onSendText(prompt))}
+            >
+              <Icon name={PROMPT_ICONS[prompt]} size={12} />
+              {prompt}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="composer-bar">
         <div className="composer-tools">
@@ -134,11 +158,13 @@ export function ChatComposer({
 
         <label className="composer-input">
           <span className="visually-hidden">Message</span>
-          <input
+          <textarea
             ref={textInput}
+            rows={1}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 send();

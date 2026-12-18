@@ -14,6 +14,7 @@ from infer.database import (
     get_payment,
     get_tally_settings,
     get_tally_supplier_ledger,
+    get_vendor_payment,
     list_approval_runs,
     list_tally_exports,
     list_tally_exports_by_source,
@@ -33,7 +34,9 @@ from infer.tally.mapping import LedgerMapping, resolve_mapping, supplier_key
 from infer.tally.masters import MastersDocument, generate_masters
 from infer.tally.payments import (
     check_payment_eligibility,
+    check_vendor_payment_eligibility,
     generate_payment_export,
+    generate_vendor_payment_export,
 )
 from infer.tally.stock_items import resolve_stock_items
 
@@ -68,6 +71,20 @@ class BatchExportEmpty(ValueError):
 
 class PaymentExportNotFound(LookupError):
     pass
+
+
+class VendorPaymentExportNotFound(LookupError):
+    pass
+
+
+def _mapping_for_vendor_payment(payment: dict) -> LedgerMapping:
+    supplier_name = str(payment.get("supplier_name") or "")
+    supplier = (
+        get_tally_supplier_ledger(supplier_key(supplier_name))
+        if supplier_name
+        else None
+    )
+    return resolve_mapping(get_tally_settings(), supplier, supplier_name)
 
 
 def _mapping_for_payment(payment: dict) -> LedgerMapping:
@@ -393,6 +410,64 @@ def export_payment(
     generated = generate_payment_export(payment, mapping, export_format)
     record = create_tally_export(
         None, generated, source_type="payment", source_id=str(payment_id)
+    )
+    return record | {"warnings": eligibility.warnings}
+
+
+def preview_vendor_payment_export(
+    vendor_payment_id: int, export_format: str = "xml"
+) -> dict:
+    _validate_format(export_format)
+    payment = get_vendor_payment(vendor_payment_id)
+    if payment is None:
+        raise VendorPaymentExportNotFound(
+            f"Unknown vendor payment: {vendor_payment_id}"
+        )
+    mapping = _mapping_for_vendor_payment(payment)
+    eligibility = check_vendor_payment_eligibility(payment, mapping)
+    preview = None
+    if eligibility.eligible:
+        generated = generate_vendor_payment_export(payment, mapping, export_format)
+        preview = {
+            "file_name": generated.file_name,
+            "size_bytes": generated.size_bytes,
+            "sha256": generated.sha256,
+            "summary": generated.summary,
+        }
+    return {
+        "vendor_payment_id": vendor_payment_id,
+        "format": export_format,
+        "eligible": eligibility.eligible,
+        "blockers": eligibility.blockers,
+        "warnings": eligibility.warnings,
+        "mapping": mapping.as_dict(),
+        "preview": preview,
+    }
+
+
+def export_vendor_payment(
+    vendor_payment_id: int, export_format: str = "xml", force: bool = False
+) -> dict:
+    _validate_format(export_format)
+    payment = get_vendor_payment(vendor_payment_id)
+    if payment is None:
+        raise VendorPaymentExportNotFound(
+            f"Unknown vendor payment: {vendor_payment_id}"
+        )
+    if not force:
+        existing = _source_exports("vendor_payment", str(vendor_payment_id))
+        if existing:
+            raise ExportAlreadyExists(existing[0])
+    mapping = _mapping_for_vendor_payment(payment)
+    eligibility = check_vendor_payment_eligibility(payment, mapping)
+    if not eligibility.eligible:
+        raise ExportBlocked(eligibility)
+    generated = generate_vendor_payment_export(payment, mapping, export_format)
+    record = create_tally_export(
+        None,
+        generated,
+        source_type="vendor_payment",
+        source_id=str(vendor_payment_id),
     )
     return record | {"warnings": eligibility.warnings}
 

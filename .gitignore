@@ -18,6 +18,15 @@ data/
 # Local runtime data
 *.log
 
+# WAHA / WhatsApp Web session auth and SQLite state (never commit)
+sessions/
+
+# Generated demo output
+output/demo/
+
+# TypeScript incremental build cache
+*.tsbuildinfo
+
 .vercel
 
 .vercel

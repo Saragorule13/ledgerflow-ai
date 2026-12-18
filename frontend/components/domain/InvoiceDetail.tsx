@@ -15,6 +15,7 @@ import { ActivityTimeline, type TimelineEntry } from "./ActivityTimeline";
 import { RunActions } from "./ApprovalActions";
 import { RuleResultList } from "./RuleResultList";
 import { TallyDebitNotePanel, TallyExportPanel } from "./TallyExport";
+import { ZohoBillPanel } from "./ZohoBooks";
 
 export function InvoicePreview({ preview }: { preview: FilePreview | null }) {
   if (!preview) {
@@ -321,6 +322,7 @@ export function InvoiceDetail({
       </div>
 
       {detail.status === "posted" && <TallyExportPanel runId={detail.run_id} />}
+      {detail.status === "posted" && <ZohoBillPanel runId={detail.run_id} />}
       {detail.status === "posted" && <TallyDebitNotePanel runId={detail.run_id} />}
 
       {showActions && (detail.status === "needs_approval" || detail.status === "held") && (

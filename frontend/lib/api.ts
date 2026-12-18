@@ -233,7 +233,7 @@ export type PaymentSubmitResult = { payments: PaymentSubmitRow[] };
 
 export type ChatLanguage = "english" | "hinglish" | "hindi";
 
-export type ChatIntent = "tally_setup" | "onboarding" | "payment_reminder" | "vendor_report" | "period_report" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context" | "vendor_registration";
+export type ChatIntent = "tally_setup" | "onboarding" | "payment_reminder" | "vendor_report" | "period_report" | "mark_paid" | "unmatched_payments" | "payment_status" | "explain_invoice" | "today_activity" | "supplier_context" | "vendor_registration";
 
 export type ChatReply = {
   user_message: string;
@@ -269,6 +269,7 @@ export type TallyMapping = Record<
   | "igst_ledger"
   | "round_off_ledger"
   | "bank_ledger"
+  | "cash_ledger"
   | "discount_ledger"
   | "freight_ledger"
   | "other_charges_ledger"
@@ -408,6 +409,7 @@ export type TallySettings = {
   igst_ledger: string | null;
   round_off_ledger: string | null;
   bank_ledger: string | null;
+  cash_ledger: string | null;
   discount_ledger: string | null;
   freight_ledger: string | null;
   other_charges_ledger: string | null;
@@ -491,6 +493,90 @@ export type VendorReport = {
   ageing: VendorReportAgeing;
   vendors: VendorReportRow[];
   warnings: string[];
+  payables?: PayablesReport;
+};
+
+export type PayableBill = {
+  invoice_id: number;
+  invoice_number: string;
+  supplier_key: string;
+  supplier_name: string;
+  supplier_gstin: string | null;
+  invoice_date: string;
+  due_date: string;
+  credit_days: number;
+  total_amount: string;
+  amount_paid: string;
+  balance: string;
+  status: "unpaid" | "partial" | "paid";
+  days_overdue: number;
+  overdue: boolean;
+};
+
+export type PayableVendor = {
+  key: string;
+  name: string;
+  gstin: string | null;
+  invoice_count: number;
+  billed: string;
+  paid: string;
+  outstanding: string;
+  overdue_amount: string;
+  open_invoices: number;
+  oldest_due_days: number;
+  next_due_date: string | null;
+};
+
+export type PayablesReport = {
+  as_of: string;
+  generated_at: string;
+  totals: {
+    invoice_count: number;
+    billed: string;
+    paid: string;
+    outstanding: string;
+    overdue_amount: string;
+    overdue_invoices: number;
+    open_invoices: number;
+    not_due: string;
+  };
+  ageing: {
+    not_due: string;
+    days_1_30: string;
+    days_31_60: string;
+    days_61_90: string;
+    days_90_plus: string;
+  };
+  vendors: PayableVendor[];
+  bills: PayableBill[];
+  credit_terms: { supplier_key: string; supplier_name: string; credit_days: number; updated_at: string }[];
+};
+
+export type VendorPayment = {
+  vendor_payment_id: number;
+  payment_date: string;
+  supplier_key: string;
+  supplier_name: string;
+  amount: string;
+  mode: "cash" | "bank" | "upi" | "cheque" | "other";
+  reference: string | null;
+  narration: string;
+  source: string;
+  created_by: string;
+  created_at: string;
+  allocations: { invoice_id: number; invoice_number: string | null; amount: string }[];
+  allocated: string;
+  on_account: string;
+};
+
+export type VendorPaymentPreview = {
+  vendor_payment_id: number;
+  format: TallyFormat;
+  eligible: boolean;
+  blockers: string[];
+  warnings: string[];
+  mapping: TallyMapping;
+  preview: { file_name: string; size_bytes: number; sha256: string; summary: TallyExportSummary } | null;
 };
 
 export type PrivacyStatus = {
@@ -655,6 +741,136 @@ export function uploadFile<T>(
 // Endpoints
 // ---------------------------------------------------------------------------
 
+export type ZohoMappingSettings = {
+  purchase_account_id: string | null;
+  purchase_account_name: string | null;
+  freight_account_id: string | null;
+  other_charges_account_id: string | null;
+  cess_account_id: string | null;
+  tax_map: Record<string, { tax_id: string; name?: string | null }>;
+  company_gstin: string | null;
+  updated_at: string | null;
+};
+
+export type ZohoOrganization = {
+  organization_id: string;
+  organization_name: string;
+};
+
+export type ZohoStatus = {
+  configured: boolean;
+  encryption_ready: boolean;
+  connected: boolean;
+  connection_status: "connected" | "needs_reauth" | "disconnected";
+  data_center: string;
+  missing_env: string[];
+  config_error: string | null;
+  organization_id: string | null;
+  organization_name: string | null;
+  organizations: ZohoOrganization[];
+  token_expires_at: string | null;
+  last_error: string | null;
+  scopes: string[];
+  settings: ZohoMappingSettings;
+};
+
+export type ZohoAccount = {
+  account_id: string;
+  account_name: string;
+  account_type: string;
+  is_active: boolean;
+};
+
+export type ZohoTax = {
+  tax_id: string;
+  tax_name: string;
+  tax_percentage: number | null;
+  tax_type: string;
+};
+
+export type ZohoMasters = { accounts: ZohoAccount[]; taxes: ZohoTax[] };
+
+export type ZohoVendorCandidate = {
+  contact_id: string;
+  contact_name: string;
+  gst_no: string | null;
+};
+
+export type ZohoVendorInfo = {
+  status: "linked" | "existing" | "new" | "created" | "ambiguous" | string;
+  contact_id: string | null;
+  contact_name: string | null;
+  supplier_name: string;
+  gst_no: string | null;
+  candidates?: ZohoVendorCandidate[];
+};
+
+export type ZohoBillPreviewSummary = {
+  bill_number: string;
+  reference_number: string;
+  date: string;
+  due_date: string | null;
+  vendor_id: string | null;
+  vendor_name: string | null;
+  vendor_status: string | null;
+  place_of_supply: string;
+  line_count: number;
+  subtotal: string;
+  discount: string;
+  freight: string;
+  other_charges: string;
+  cess: string;
+  tax_total: string;
+  round_off: string;
+  total: string;
+  tax_rate_keys: string[];
+  demo_non_gst?: boolean;
+};
+
+export type ZohoPush = {
+  push_id: number;
+  run_id: string;
+  organization_id: string;
+  zoho_bill_id: string | null;
+  bill_number: string | null;
+  status: "created" | "failed";
+  error: string | null;
+  request_summary: Record<string, unknown>;
+  response_summary: Record<string, unknown>;
+  created_by: string;
+  created_at: string;
+  bill_url?: string | null;
+  duplicate?: boolean;
+};
+
+export type ZohoBillPreview = {
+  run_id: string;
+  configured: boolean;
+  encryption_ready: boolean;
+  connected: boolean;
+  organization_id: string | null;
+  organization_name: string | null;
+  data_center: string | null;
+  eligible: boolean;
+  blockers: string[];
+  warnings: string[];
+  preview: ZohoBillPreviewSummary | null;
+  vendor: ZohoVendorInfo | null;
+  existing_push: ZohoPush | null;
+  pushes: ZohoPush[];
+};
+
+export type ZohoPushResult = {
+  run_id: string;
+  status: "created";
+  reconciled?: boolean;
+  demo_mode?: boolean;
+  demo_non_gst?: boolean;
+  push: ZohoPush;
+  bill_url: string | null;
+  preview: ZohoBillPreviewSummary;
+};
+
 export const api = {
   health: () => request<Health>("/health"),
   pendingApprovals: () => request<{ approvals: Approval[] }>("/approvals/pending").then((body) => body.approvals ?? []),
@@ -714,4 +930,48 @@ export const api = {
       `/reports/summary?period=${period}${asOf ? `&as_of=${asOf}` : ""}`,
     ),
   privacyStatus: () => request<PrivacyStatus>("/privacy/status"),
+  payables: (asOf?: string) =>
+    request<PayablesReport>(`/payables${asOf ? `?as_of=${asOf}` : ""}`),
+  vendorPayments: () => request<{ payments: VendorPayment[] }>("/vendor-payments").then((body) => body.payments ?? []),
+  createVendorPayment: (payload: {
+    supplier_name?: string;
+    amount: string;
+    payment_date?: string;
+    mode?: string;
+    reference?: string | null;
+    narration?: string;
+    invoice_id?: number;
+    invoice_number?: string;
+    allocations?: { invoice_id: number; amount: string }[];
+  }) =>
+    postJson<{ payment: VendorPayment; payables: PayablesReport }>("/vendor-payments", payload),
+  updateVendorCreditTerm: (supplierName: string, creditDays: number) =>
+    putJson<{ credit_terms: PayablesReport["credit_terms"] }>("/payables/credit-terms", {
+      supplier_name: supplierName,
+      credit_days: creditDays,
+    }),
+  updateInvoiceDueDate: (invoiceId: number, dueDate: string | null) =>
+    putJson<{ invoice: unknown }>(`/payables/invoices/${invoiceId}/due-date`, { due_date: dueDate }),
+  vendorPaymentTallyPreview: (vendorPaymentId: number, format: TallyFormat = "xml") =>
+    request<VendorPaymentPreview>(`/vendor-payments/${vendorPaymentId}/tally-export?format=${format}`),
+  createVendorPaymentTallyExport: (vendorPaymentId: number, format: TallyFormat = "xml") =>
+    postJson<TallyExport>(`/vendor-payments/${vendorPaymentId}/tally-export`, { format }),
+  zohoStatus: () => request<ZohoStatus>("/zoho/status"),
+  zohoStart: () => request<{ authorize_url: string; data_center: string }>("/zoho/oauth/start"),
+  zohoDisconnect: () => postJson<{ status: ZohoStatus }>("/zoho/disconnect", {}),
+  zohoMasters: () => request<ZohoMasters>("/zoho/masters"),
+  saveZohoMapping: (payload: {
+    organization_id?: string | null;
+    purchase_account_id?: string | null;
+    purchase_account_name?: string | null;
+    freight_account_id?: string | null;
+    other_charges_account_id?: string | null;
+    cess_account_id?: string | null;
+    tax_map?: Record<string, { tax_id: string; name?: string | null }>;
+    company_gstin?: string | null;
+  }) => putJson<{ settings: ZohoMappingSettings; status: ZohoStatus }>("/zoho/settings", payload),
+  zohoBillPreview: (runId: string) =>
+    request<ZohoBillPreview>(`/runs/${encodeURIComponent(runId)}/zoho-bill`),
+  pushZohoBill: (runId: string) =>
+    postJson<ZohoPushResult>(`/runs/${encodeURIComponent(runId)}/zoho-bill`, {}),
 };

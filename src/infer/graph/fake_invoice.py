@@ -87,10 +87,14 @@ def post_to_ledger(state: InvoiceState) -> dict[str, Any]:
                 """
                 UPDATE approval_runs
                 SET status = 'posted', approved_at = now()
-                WHERE run_id = %s AND status = 'needs_approval'
+                WHERE run_id = %s AND status IN ('needs_approval', 'held')
                 """,
                 (state["run_id"],),
             )
+            if cursor.rowcount != 1:
+                raise RuntimeError(
+                    "Approval run is missing or is no longer pending."
+                )
 
         connection.commit()
 

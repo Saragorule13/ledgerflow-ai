@@ -16,6 +16,7 @@ ChatIntent = Literal[
     "payment_reminder",
     "vendor_report",
     "period_report",
+    "mark_paid",
     "unmatched_payments",
     "payment_status",
     "explain_invoice",
@@ -70,6 +71,40 @@ def detect_chat_intent(normalized: str) -> ChatIntent | None:
         return "vendor_report"
     if "unmatched" in normalized or "match nahi" in normalized or "not matched" in normalized:
         return "unmatched_payments"
+    if any(
+        phrase in normalized
+        for phrase in (
+            "mark paid",
+            "mark as paid",
+            "mark this paid",
+            "mark invoice paid",
+            "paid invoice",
+            "paid bill",
+            "payment made",
+            "paid to supplier",
+            "pay ho gaya",
+            "payment ho gaya",
+            "bhej diya",
+            "de diya",
+            "settle invoice",
+            "settle bill",
+            "pay kar diya",
+            "clear kar diya",
+            "vendor payment",
+            "record payment",
+            "record a payment",
+            "record vendor payment",
+            "log payment",
+            "add payment",
+            "pay vendor",
+            "pay supplier",
+            "payment record",
+            "vendor ko payment",
+            "payment karni hai",
+            "payment karna hai",
+        )
+    ):
+        return "mark_paid"
     if any(
         word in normalized
         for word in ("payment", "paid", "baki", "baaki", "balance", "bhugtan", "भुगतान")
@@ -181,9 +216,9 @@ def conversational_greeting(language: str) -> str:
 def conversational_help(language: str) -> str:
     return _pick(
         language,
-        "I can help with:\n• invoice extraction and checks\n• payment matching and balances\n• reminders that wait for approval\n• TallyPrime exports\n• weekly, monthly, and yearly vendor reports\n\nTry PENDING, STATUS, or send an invoice.",
-        "Main help kar sakta hoon:\n• invoice details aur checks\n• payment matching aur baaki balance\n• approval ke baad reminders\n• TallyPrime export\n• weekly, monthly aur yearly vendor reports\n\nPENDING, STATUS likho ya invoice bhejo.",
-        "मैं मदद कर सकता हूँ:\n• इनवॉइस विवरण और जाँच\n• भुगतान मिलान और बाकी राशि\n• मंज़ूरी के बाद रिमाइंडर\n• TallyPrime एक्सपोर्ट\n• साप्ताहिक, मासिक और वार्षिक वेंडर रिपोर्ट\n\nPENDING, STATUS लिखें या इनवॉइस भेजें।",
+        "I can help with:\n• invoice extraction and checks\n• payment matching and balances\n• reminders that wait for approval\n• TallyPrime exports and Zoho Books pushes\n• weekly, monthly, and yearly vendor reports\n• recording vendor payments (type Record payment)\n\nTry PENDING, STATUS, or send an invoice.",
+        "Main help kar sakta hoon:\n• invoice details aur checks\n• payment matching aur baaki balance\n• approval ke baad reminders\n• TallyPrime export aur Zoho Books push\n• weekly, monthly aur yearly vendor reports\n• vendor payments record karna (Record payment likho)\n\nPENDING, STATUS likho ya invoice bhejo.",
+        "मैं मदद कर सकता हूँ:\n• इनवॉइस विवरण और जाँच\n• भुगतान मिलान और बाकी राशि\n• मंज़ूरी के बाद रिमाइंडर\n• TallyPrime एक्सपोर्ट और Zoho Books पुश\n• साप्ताहिक, मासिक और वार्षिक वेंडर रिपोर्ट\n• वेंडर भुगतान दर्ज करना (Record payment लिखें)\n\nPENDING, STATUS लिखें या इनवॉइस भेजें।",
     )
 
 

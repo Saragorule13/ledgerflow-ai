@@ -6,6 +6,7 @@ import { useChat } from "../../lib/chat";
 import { useData } from "../../lib/data";
 import { statusMeta } from "../../lib/domain";
 import { formatBytes, formatINR, formatINRShort, formatPercent, formatTime, humanize, toNumber } from "../../lib/format";
+import { linkifyText } from "../../lib/linkify";
 import type { FilePreview } from "../../lib/previews";
 import { StatusBadge } from "../ui/Badges";
 import { Icon } from "../ui/Icon";
@@ -464,18 +465,7 @@ export type ChatMessageHandlers = {
 };
 
 export const ChatMessageView = memo(function ChatMessageView({ message, handlers, highlight }: { message: Message; handlers: ChatMessageHandlers; highlight?: string }) {
-  const mark = (text: string) => {
-    if (!highlight) return text;
-    const index = text.toLowerCase().indexOf(highlight.toLowerCase());
-    if (index < 0) return text;
-    return (
-      <>
-        {text.slice(0, index)}
-        <mark>{text.slice(index, index + highlight.length)}</mark>
-        {text.slice(index + highlight.length)}
-      </>
-    );
-  };
+  const mark = (text: string) => linkifyText(text, highlight);
 
   switch (message.kind) {
     case "divider":

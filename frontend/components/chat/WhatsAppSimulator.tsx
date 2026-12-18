@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { InboxMessage } from "../../lib/api";
 import { useChat, type ChatMessage, type InvoiceSummary } from "../../lib/chat";
 import { useData } from "../../lib/data";
 import { invoiceBalance, statusMeta, supplierName } from "../../lib/domain";
 import { formatINR, formatRelative, formatTime, maskPhone, toNumber } from "../../lib/format";
+import { linkifyText } from "../../lib/linkify";
 import type { FilePreview } from "../../lib/previews";
 import { InvoiceDetail, InvoicePreview } from "../domain/InvoiceDetail";
 import { TallyExportDetails } from "../domain/TallyExport";
@@ -75,6 +76,21 @@ function threadStatus(messages: ChatMessage[], runStatus: (runId: string | null)
   return null;
 }
 
+function dayKey(value: string): string {
+  const date = new Date(value);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+function dayLabel(value: string): string {
+  const date = new Date(value);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (dayKey(value) === dayKey(today.toISOString())) return "Today";
+  if (dayKey(value) === dayKey(yesterday.toISOString())) return "Yesterday";
+  return date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
 function groupInbox(inbox: InboxMessage[]): Map<string, InboxMessage[]> {
   const threads = new Map<string, InboxMessage[]>();
   for (const message of inbox) {
@@ -125,6 +141,7 @@ export function WhatsAppSimulator() {
   }, [fullScreen]);
   const [listQuery, setListQuery] = useState("");
   const [seen, setSeen] = useState<Record<string, number>>({});
+  const [atBottom, setAtBottom] = useState(true);
 
   const [filePreview, setFilePreview] = useState<{ preview: FilePreview | null; name: string } | null>(null);
   const [reviewRunId, setReviewRunId] = useState<string | null>(null);
@@ -142,6 +159,10 @@ export function WhatsAppSimulator() {
     setViewing(true);
     return () => setViewing(false);
   }, [setViewing]);
+
+  useEffect(() => {
+    if (window.innerWidth <= 1280) setShowContext(false);
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -231,14 +252,22 @@ export function WhatsAppSimulator() {
     setActive(id);
     setMobilePane("thread");
     setSearch(null);
+    setAtBottom(true);
     if (id.startsWith("wa:")) setSeen((value) => ({ ...value, [id.slice(3)]: Date.now() }));
   }
 
-  // Keep the newest message in view.
+  // Keep the newest message in view while the reader is at the bottom.
+  const scrollToBottom = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+    setAtBottom(true);
+  }, []);
+
   useEffect(() => {
     const element = scroller.current;
-    if (element) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
-  }, [chat.messages.length, chat.typing, active, recordedMessages.length]);
+    if (element && atBottom) element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+  }, [chat.messages.length, chat.typing, active, recordedMessages.length, atBottom]);
 
   const handlers = useMemo<ChatMessageHandlers>(
     () => ({
@@ -296,6 +325,12 @@ export function WhatsAppSimulator() {
             <h1>LedgerFlow WhatsApp Simulator</h1>
             <p>Talk to the agent the way a vendor would. Live messages use the real backend.</p>
           </div>
+        </div>
+        <div className="wa-banner-status">
+          <span className={`wa-live-pill ${data.backendUnavailable ? "down" : "up"}`}>
+            <span className="wa-live-dot" aria-hidden="true" />
+            {data.backendUnavailable ? "Backend offline" : "Live backend"}
+          </span>
           <span className="demo-env-badge">Demo environment</span>
         </div>
         <div className="wa-banner-actions">
@@ -338,7 +373,10 @@ export function WhatsAppSimulator() {
                   onClick={() => openConversation(conversation.id)}
                   aria-current={conversation.id === active ? "true" : undefined}
                 >
-                  <Avatar name={conversation.name} tone={conversation.live ? "whatsapp" : "neutral"} size={44} />
+                  <span className="wa-avatar-wrap">
+                    <Avatar name={conversation.name} tone={conversation.live ? "whatsapp" : "neutral"} size={44} />
+                    {conversation.live && <span className="wa-online-dot" aria-label="Live session" />}
+                  </span>
                   <span className="wa-conversation-body">
                     <span className="wa-conversation-top">
                       <span className="wa-conversation-name">{conversation.name}</span>
@@ -367,7 +405,10 @@ export function WhatsAppSimulator() {
             <button type="button" className="icon-btn wa-back" aria-label="Back to chats" onClick={() => setMobilePane("list")}>
               <Icon name="chevronLeft" size={20} />
             </button>
-            <Avatar name={current.name} tone={current.live ? "whatsapp" : "neutral"} size={38} />
+            <span className="wa-avatar-wrap wa-thread-avatar">
+              <Avatar name={current.name} tone={current.live ? "whatsapp" : "neutral"} size={38} />
+              {current.live && <span className="wa-online-dot" aria-hidden="true" />}
+            </span>
             <div className="wa-thread-title">
               <strong>{current.name}</strong>
               <span>
@@ -389,8 +430,9 @@ export function WhatsAppSimulator() {
                 <Icon name="search" size={18} />
               </button>
               {isSimulator && (
-                <button type="button" className="icon-btn wa-context-toggle" aria-label="Toggle invoice context" aria-pressed={showContext} onClick={() => setShowContext(!showContext)}>
-                  <Icon name="info" size={18} />
+                <button type="button" className="wa-context-button" aria-label="Toggle invoice context" aria-pressed={showContext} onClick={() => setShowContext(!showContext)}>
+                  <Icon name="info" size={16} />
+                  <span>Context</span>
                 </button>
               )}
               <div className="menu-wrap" ref={menuRef}>
@@ -428,24 +470,46 @@ export function WhatsAppSimulator() {
             </div>
           )}
 
-          <div className="wa-messages" ref={scroller} role="log" aria-live="polite" aria-relevant="additions">
+          <div
+            className="wa-messages"
+            ref={scroller}
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions"
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              setAtBottom(element.scrollHeight - element.scrollTop - element.clientHeight < 90);
+            }}
+          >
             {isSimulator ? (
               <>
                 {chat.messages.length === 0 && (
                   <div className="wa-empty">
                     <div className="wa-empty-card">
-                      <Icon name="shield" size={18} />
+                      <span className="wa-empty-icon" aria-hidden="true"><Icon name="shield" size={20} /></span>
                       <h3>Start a conversation</h3>
                       <p>Send an invoice PDF or photo, ask “Show pending invoices”, or load the demo conversation to see the full flow.</p>
-                      <button type="button" className="btn btn-primary btn-sm" onClick={chat.loadDemo}>
-                        <Icon name="sparkle" size={14} /> Load demo conversation
-                      </button>
+                      <div className="wa-empty-actions">
+                        <button type="button" className="btn btn-primary btn-sm" onClick={chat.loadDemo}>
+                          <Icon name="sparkle" size={14} /> Load demo conversation
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={chat.busy} onClick={() => void chat.sendText("Show pending invoices")}>
+                          <Icon name="approvals" size={14} /> Show pending invoices
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
-                {visibleMessages.map((message) => (
-                  <ChatMessageView key={message.id} message={message} handlers={handlers} highlight={search || undefined} />
-                ))}
+                {visibleMessages.map((message, index) => {
+                  const previous = visibleMessages[index - 1];
+                  const showDay = !search && (!previous || dayKey(previous.at) !== dayKey(message.at));
+                  return (
+                    <Fragment key={message.id}>
+                      {showDay && <div className="wa-day" role="separator"><span>{dayLabel(message.at)}</span></div>}
+                      <ChatMessageView message={message} handlers={handlers} highlight={search || undefined} />
+                    </Fragment>
+                  );
+                })}
                 {chat.typing && <TypingIndicator />}
               </>
             ) : isRecipient ? (
@@ -454,6 +518,11 @@ export function WhatsAppSimulator() {
               <RecordedThread messages={recordedMessages} search={search} />
             )}
           </div>
+          {!atBottom && isSimulator && (
+            <button type="button" className="wa-jump" aria-label="Jump to latest message" onClick={scrollToBottom}>
+              <Icon name="chevronDown" size={14} /> Latest
+            </button>
+          )}
 
           {isSimulator ? (
             <ChatComposer busy={chat.busy} onSendText={(text) => void chat.sendText(text)} onFile={(file) => void chat.sendFile(file)} onSimulatePayment={openPaymentDialog} />
@@ -467,6 +536,12 @@ export function WhatsAppSimulator() {
         {/* Context panel */}
         {isSimulator && showContext && (
           <aside className="wa-context" aria-label="Invoice context">
+            <div className="wa-context-head">
+              <span>Invoice context</span>
+              <button type="button" className="icon-btn" aria-label="Close invoice context" onClick={() => setShowContext(false)}>
+                <Icon name="close" size={16} />
+              </button>
+            </div>
             <ContextPanel onReview={(runId) => setReviewRunId(runId)} onSimulatePayment={openPaymentDialog} />
           </aside>
         )}
@@ -574,7 +649,7 @@ function RecordedThread({ messages, search }: { messages: InboxMessage[]; search
             <div className="msg-row out">
               <div className="bubble out">
                 {message.message_type === "text" ? (
-                  <p className="bubble-text">{message.text}</p>
+                  <p className="bubble-text">{linkifyText(message.text ?? "")}</p>
                 ) : (
                   <div className="doc-attachment static">
                     <span className="doc-icon pdf" aria-hidden="true">{message.message_type === "image" ? "IMG" : message.message_type === "audio" ? "AUD" : "DOC"}</span>
@@ -600,7 +675,7 @@ function RecordedThread({ messages, search }: { messages: InboxMessage[]; search
             {message.response_text && (
               <div className="msg-row in">
                 <div className="bubble in">
-                  <p className="bubble-text">{message.response_text}</p>
+                  <p className="bubble-text">{linkifyText(message.response_text)}</p>
                   <span className="bubble-meta"><time dateTime={message.received_at}>{formatRelative(message.received_at)}</time></span>
                 </div>
               </div>

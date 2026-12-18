@@ -42,11 +42,22 @@ class RedactingFilter(logging.Filter):
         return True
 
 
-def install_log_redaction(logger: logging.Logger | None = None) -> None:
-    target = logger or logging.getLogger("infer")
+def _install_filter(target: logging.Logger | logging.Handler) -> None:
     if any(isinstance(item, RedactingFilter) for item in target.filters):
         return
     target.addFilter(RedactingFilter())
+
+
+def install_log_redaction(logger: logging.Logger | None = None) -> None:
+    targets = (
+        [logger]
+        if logger is not None
+        else [logging.getLogger(), logging.getLogger("infer")]
+    )
+    for target in targets:
+        _install_filter(target)
+        for handler in target.handlers:
+            _install_filter(handler)
 
 
 def mask_phone(value: str) -> str:

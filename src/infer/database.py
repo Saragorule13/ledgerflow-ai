@@ -2,6 +2,7 @@ import hashlib
 import json
 from collections.abc import Generator
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 
 import psycopg
 from psycopg import errors as psycopg_errors
@@ -18,6 +19,10 @@ from infer.privacy.crypto import (
 from infer.privacy.pii import redact, redact_payload
 
 AUDIT_SEED = hashlib.sha256(b"ledgerflow-audit-v1").hexdigest()
+
+
+class VendorPaymentConflict(ValueError):
+    """A vendor payment allocation conflicts with the locked invoice balance."""
 
 
 def _psycopg_url(database_url: str) -> str:
@@ -258,13 +263,13 @@ def get_chat_session(conversation_id: str) -> dict | None:
 
 def save_chat_session(conversation_id: str, context: dict) -> None:
     dialogue = context.get("dialogue") or {}
+    requested_language = context.get("language")
     values = (
         conversation_id,
         context.get("active_supplier_name"),
         context.get("active_supplier_gstin"),
         context.get("active_invoice_number"),
         context.get("active_run_id"),
-        context.get("language") or "english",
     )
     try:
         with get_connection() as database_connection:
@@ -276,17 +281,22 @@ def save_chat_session(conversation_id: str, context: dict) -> None:
                             conversation_id, active_supplier_name, active_supplier_gstin,
                             active_invoice_number, active_run_id, language, dialogue
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, COALESCE(%s, 'english'), %s)
                         ON CONFLICT (conversation_id) DO UPDATE SET
                             active_supplier_name = COALESCE(EXCLUDED.active_supplier_name, chat_sessions.active_supplier_name),
                             active_supplier_gstin = COALESCE(EXCLUDED.active_supplier_gstin, chat_sessions.active_supplier_gstin),
                             active_invoice_number = COALESCE(EXCLUDED.active_invoice_number, chat_sessions.active_invoice_number),
                             active_run_id = COALESCE(EXCLUDED.active_run_id, chat_sessions.active_run_id),
-                            language = COALESCE(EXCLUDED.language, chat_sessions.language),
+                            language = COALESCE(%s, chat_sessions.language),
                             dialogue = chat_sessions.dialogue || EXCLUDED.dialogue,
                             updated_at = now()
                         """,
-                        (*values, Json(dialogue)),
+                        (
+                            *values,
+                            requested_language,
+                            Json(dialogue),
+                            requested_language,
+                        ),
                     )
                 except psycopg_errors.UndefinedColumn:
                     # Migration 015 is pending; persist focus fields without it.
@@ -297,16 +307,16 @@ def save_chat_session(conversation_id: str, context: dict) -> None:
                             conversation_id, active_supplier_name, active_supplier_gstin,
                             active_invoice_number, active_run_id, language
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s)
+                        VALUES (%s, %s, %s, %s, %s, COALESCE(%s, 'english'))
                         ON CONFLICT (conversation_id) DO UPDATE SET
                             active_supplier_name = COALESCE(EXCLUDED.active_supplier_name, chat_sessions.active_supplier_name),
                             active_supplier_gstin = COALESCE(EXCLUDED.active_supplier_gstin, chat_sessions.active_supplier_gstin),
                             active_invoice_number = COALESCE(EXCLUDED.active_invoice_number, chat_sessions.active_invoice_number),
                             active_run_id = COALESCE(EXCLUDED.active_run_id, chat_sessions.active_run_id),
-                            language = COALESCE(EXCLUDED.language, chat_sessions.language),
+                            language = COALESCE(%s, chat_sessions.language),
                             updated_at = now()
                         """,
-                        values,
+                        (*values, requested_language, requested_language),
                     )
             database_connection.commit()
     except psycopg.Error:
@@ -435,7 +445,8 @@ def get_whatsapp_onboarding(phone_number: str) -> dict | None:
     with get_connection() as database_connection, database_connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT phone_number, state, party_name, gstin, language
+            SELECT phone_number, state, party_name, gstin, language,
+                   bookkeeping_software, metadata
             FROM whatsapp_onboarding_sessions
             WHERE phone_number = %s
             """,
@@ -450,6 +461,8 @@ def get_whatsapp_onboarding(phone_number: str) -> dict | None:
         "party_name": row[2],
         "gstin": row[3],
         "language": row[4],
+        "bookkeeping_software": row[5],
+        "metadata": row[6] or {},
     }
 
 
@@ -459,24 +472,116 @@ def save_whatsapp_onboarding(
     party_name: str | None = None,
     gstin: str | None = None,
     language: str | None = None,
+    bookkeeping_software: str | None = None,
+    metadata: dict | None = None,
 ) -> None:
     with get_connection() as database_connection:
         with database_connection.cursor() as cursor:
             cursor.execute(
                 """
                 INSERT INTO whatsapp_onboarding_sessions
-                    (phone_number, state, party_name, gstin, language)
-                VALUES (%s, %s, %s, %s, %s)
+                    (phone_number, state, party_name, gstin, language,
+                     bookkeeping_software, metadata)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (phone_number) DO UPDATE
                 SET state = EXCLUDED.state,
-                    party_name = EXCLUDED.party_name,
-                    gstin = EXCLUDED.gstin,
+                    party_name = COALESCE(EXCLUDED.party_name, whatsapp_onboarding_sessions.party_name),
+                    gstin = COALESCE(EXCLUDED.gstin, whatsapp_onboarding_sessions.gstin),
                     language = COALESCE(EXCLUDED.language, whatsapp_onboarding_sessions.language),
+                    bookkeeping_software = COALESCE(EXCLUDED.bookkeeping_software, whatsapp_onboarding_sessions.bookkeeping_software),
+                    metadata = COALESCE(EXCLUDED.metadata, whatsapp_onboarding_sessions.metadata),
                     updated_at = now()
                 """,
-                (phone_number, state, party_name, gstin, language),
+                (
+                    phone_number,
+                    state,
+                    party_name,
+                    gstin,
+                    language,
+                    bookkeeping_software,
+                    Json(metadata) if metadata is not None else None,
+                ),
             )
         database_connection.commit()
+
+
+def get_business_profile() -> dict | None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT business_name, gstin, bookkeeping_software, owner_phone,
+                   status, created_at, updated_at
+            FROM business_profiles
+            WHERE id = 1
+            """
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "business_name": row[0],
+        "gstin": row[1],
+        "bookkeeping_software": row[2],
+        "owner_phone": row[3],
+        "status": row[4],
+        "created_at": row[5].isoformat() if row[5] else None,
+        "updated_at": row[6].isoformat() if row[6] else None,
+    }
+
+
+def save_business_profile(
+    *,
+    business_name: str,
+    gstin: str,
+    owner_phone: str,
+    bookkeeping_software: str | None = None,
+    status: str = "pending",
+) -> dict:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO business_profiles (
+                id, business_name, gstin, bookkeeping_software, owner_phone, status
+            )
+            VALUES (1, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+                business_name = EXCLUDED.business_name,
+                gstin = EXCLUDED.gstin,
+                bookkeeping_software = COALESCE(
+                    EXCLUDED.bookkeeping_software,
+                    business_profiles.bookkeeping_software
+                ),
+                owner_phone = COALESCE(
+                    NULLIF(EXCLUDED.owner_phone, ''),
+                    business_profiles.owner_phone
+                ),
+                status = EXCLUDED.status,
+                updated_at = now()
+            """,
+            (
+                business_name,
+                gstin,
+                bookkeeping_software,
+                owner_phone,
+                status,
+            ),
+        )
+        database_connection.commit()
+    return get_business_profile() or {}
+
+
+def complete_business_profile(bookkeeping_software: str) -> dict:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE business_profiles
+            SET bookkeeping_software = %s, status = 'complete', updated_at = now()
+            WHERE id = 1
+            """,
+            (bookkeeping_software,),
+        )
+        database_connection.commit()
+    return get_business_profile() or {}
 
 
 def delete_whatsapp_onboarding(phone_number: str) -> None:
@@ -542,9 +647,13 @@ def update_whatsapp_message(
             cursor.execute(
                 """
                 UPDATE whatsapp_messages
-                SET processing_status = %s,
+                SET processing_status = CASE
+                        WHEN %s = 'replied' AND processing_status = 'failed'
+                        THEN processing_status
+                        ELSE %s
+                    END,
                     run_id = COALESCE(%s, run_id),
-                    processing_error = %s,
+                    processing_error = COALESCE(%s, processing_error),
                     response_text = COALESCE(%s, response_text),
                     response_text_encrypted = COALESCE(
                         %s, response_text_encrypted
@@ -552,6 +661,7 @@ def update_whatsapp_message(
                 WHERE message_id = %s
                 """,
                 (
+                    status,
                     status,
                     run_id,
                     redacted_error,
@@ -953,6 +1063,379 @@ def get_payment(payment_id: int) -> dict | None:
         "match_reason": row[10],
         "created_at": row[11].isoformat(),
     }
+
+
+def get_vendor_credit_terms() -> list[dict]:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT supplier_key, supplier_name, credit_days, updated_at FROM vendor_credit_terms ORDER BY supplier_name"
+        )
+        rows = cursor.fetchall()
+    return [
+        {
+            "supplier_key": row[0],
+            "supplier_name": row[1],
+            "credit_days": row[2],
+            "updated_at": row[3].isoformat(),
+        }
+        for row in rows
+    ]
+
+
+def get_vendor_credit_days(supplier_key: str) -> int:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT credit_days FROM vendor_credit_terms WHERE supplier_key = %s",
+            (supplier_key,),
+        )
+        row = cursor.fetchone()
+    return int(row[0]) if row else 30
+
+
+def save_vendor_credit_term(
+    supplier_key: str, supplier_name: str, credit_days: int
+) -> dict:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO vendor_credit_terms (supplier_key, supplier_name, credit_days)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (supplier_key) DO UPDATE
+            SET supplier_name = EXCLUDED.supplier_name,
+                credit_days = EXCLUDED.credit_days,
+                updated_at = now()
+            RETURNING supplier_key, supplier_name, credit_days, updated_at
+            """,
+            (supplier_key, supplier_name, credit_days),
+        )
+        row = cursor.fetchone()
+        connection.commit()
+    return {
+        "supplier_key": row[0],
+        "supplier_name": row[1],
+        "credit_days": row[2],
+        "updated_at": row[3].isoformat(),
+    }
+
+
+def _posted_invoice_row(row) -> dict:
+    return {
+        "invoice_id": row[0],
+        "invoice_number": row[1],
+        "invoice_date": row[2].isoformat() if row[2] else None,
+        "due_date": row[3].isoformat() if row[3] else None,
+        "total_amount": str(row[4]) if row[4] is not None else "0",
+        "candidate": row[5] or {},
+        "amount_paid": str(row[6]) if row[6] is not None else "0",
+    }
+
+
+_PAYABLE_INVOICE_SELECT = """
+    SELECT i.id, i.invoice_number,
+           COALESCE(i.invoice_date, i.created_at::date),
+           i.due_date, COALESCE(i.total_amount, 0), i.raw_json,
+           COALESCE((
+               SELECT SUM(a.amount)
+               FROM vendor_payment_allocations a
+               WHERE a.invoice_id = i.id
+           ), 0)
+    FROM invoices AS i
+"""
+
+
+def list_vendor_payable_invoices(as_of: date) -> list[dict]:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            {_PAYABLE_INVOICE_SELECT}
+            WHERE i.status = 'posted'
+              AND i.invoice_number IS NOT NULL
+              AND COALESCE(i.invoice_date, i.created_at::date) <= %s
+            ORDER BY COALESCE(i.invoice_date, i.created_at::date), i.id
+            """,
+            (as_of,),
+        )
+        rows = cursor.fetchall()
+    return [_posted_invoice_row(row) for row in rows]
+
+
+def get_posted_invoice_by_number(invoice_number: str) -> dict | None:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            {_PAYABLE_INVOICE_SELECT}
+            WHERE i.status = 'posted'
+              AND UPPER(i.invoice_number) = UPPER(%s)
+            ORDER BY i.created_at DESC
+            LIMIT 1
+            """,
+            (invoice_number,),
+        )
+        row = cursor.fetchone()
+    return _posted_invoice_row(row) if row else None
+
+
+def get_posted_invoice_by_id(invoice_id: int) -> dict | None:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            f"{_PAYABLE_INVOICE_SELECT} WHERE i.status = 'posted' AND i.id = %s",
+            (invoice_id,),
+        )
+        row = cursor.fetchone()
+    return _posted_invoice_row(row) if row else None
+
+
+def _vendor_payment_allocations(
+    cursor, payment_ids: list[int] | None = None, payment_id: int | None = None
+) -> dict[int, list[dict]]:
+    if payment_id is not None:
+        cursor.execute(
+            """
+            SELECT vendor_payment_id, invoice_id,
+                   COALESCE(a.invoice_number, i.invoice_number), a.amount
+            FROM vendor_payment_allocations a
+            JOIN invoices i ON i.id = a.invoice_id
+            WHERE a.vendor_payment_id = %s
+            ORDER BY a.id
+            """,
+            (payment_id,),
+        )
+    elif payment_ids:
+        cursor.execute(
+            """
+            SELECT vendor_payment_id, invoice_id,
+                   COALESCE(a.invoice_number, i.invoice_number), a.amount
+            FROM vendor_payment_allocations a
+            JOIN invoices i ON i.id = a.invoice_id
+            WHERE a.vendor_payment_id = ANY(%s)
+            ORDER BY a.id
+            """,
+            (payment_ids,),
+        )
+    else:
+        return {}
+    grouped: dict[int, list[dict]] = {}
+    for row in cursor.fetchall():
+        grouped.setdefault(row[0], []).append(
+            {
+                "invoice_id": row[1],
+                "invoice_number": row[2],
+                "amount": str(row[3]),
+            }
+        )
+    return grouped
+
+
+def _vendor_payment_row(row, allocations: list[dict]) -> dict:
+    allocated = sum((Decimal(item["amount"]) for item in allocations), Decimal(0))
+    amount = Decimal(str(row[4]))
+    return {
+        "vendor_payment_id": row[0],
+        "payment_date": row[1].isoformat(),
+        "supplier_key": row[2],
+        "supplier_name": row[3],
+        "amount": f"{amount:.2f}",
+        "mode": row[5],
+        "reference": row[6],
+        "narration": row[7],
+        "source": row[8],
+        "created_by": row[9],
+        "created_at": row[10].isoformat(),
+        "allocations": allocations,
+        "allocated": f"{allocated:.2f}",
+        "on_account": f"{max(amount - allocated, Decimal(0)):.2f}",
+    }
+
+
+def get_vendor_payment(payment_id: int) -> dict | None:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT id, payment_date, supplier_key, supplier_name, amount, mode,
+                   reference, narration, source, created_by, created_at
+            FROM vendor_payments
+            WHERE id = %s
+            """,
+            (payment_id,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        allocations = _vendor_payment_allocations(cursor, payment_id=payment_id)
+    return _vendor_payment_row(row, allocations.get(payment_id, []))
+
+
+def list_vendor_payments(limit: int = 200) -> list[dict]:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT id, payment_date, supplier_key, supplier_name, amount, mode,
+                   reference, narration, source, created_by, created_at
+            FROM vendor_payments
+            ORDER BY payment_date DESC, id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        rows = cursor.fetchall()
+        payment_ids = [row[0] for row in rows]
+        allocations = _vendor_payment_allocations(cursor, payment_ids=payment_ids)
+    return [
+        _vendor_payment_row(row, allocations.get(row[0], []))
+        for row in rows
+    ]
+
+
+def create_vendor_payment_record(
+    *,
+    payment_date: date,
+    supplier_key: str,
+    supplier_name: str,
+    amount,
+    mode: str,
+    reference: str | None,
+    narration: str,
+    allocations: list[dict],
+    source: str = "dashboard",
+    created_by: str = "dashboard_operator",
+) -> dict:
+    with get_connection() as connection, connection.cursor() as cursor:
+        if allocations:
+            invoice_ids = [int(item["invoice_id"]) for item in allocations]
+            cursor.execute(
+                """
+                SELECT id, total_amount
+                FROM invoices
+                WHERE id = ANY(%s)
+                FOR UPDATE
+                """,
+                (invoice_ids,),
+            )
+            totals = {
+                int(row[0]): Decimal(str(row[1]))
+                for row in cursor.fetchall()
+            }
+            cursor.execute(
+                """
+                SELECT invoice_id, COALESCE(SUM(amount), 0)
+                FROM vendor_payment_allocations
+                WHERE invoice_id = ANY(%s)
+                GROUP BY invoice_id
+                """,
+                (invoice_ids,),
+            )
+            already_allocated = {
+                int(row[0]): Decimal(str(row[1]))
+                for row in cursor.fetchall()
+            }
+            seen_invoices: set[int] = set()
+            for allocation in allocations:
+                invoice_id = int(allocation["invoice_id"])
+                if invoice_id in seen_invoices:
+                    raise VendorPaymentConflict(
+                        "The same invoice was allocated twice."
+                    )
+                seen_invoices.add(invoice_id)
+                if invoice_id not in totals:
+                    raise VendorPaymentConflict(
+                        "The selected invoice does not exist."
+                    )
+                allocation_amount = Decimal(str(allocation["amount"]))
+                if allocation_amount <= 0:
+                    raise VendorPaymentConflict(
+                        "Allocation amount must be greater than zero."
+                    )
+                remaining = totals[invoice_id] - already_allocated.get(
+                    invoice_id, Decimal(0)
+                )
+                if allocation_amount > remaining:
+                    raise VendorPaymentConflict(
+                        "Allocation for invoice "
+                        f"{allocation.get('invoice_number') or invoice_id} "
+                        "exceeds the remaining balance."
+                    )
+        cursor.execute(
+            """
+            INSERT INTO vendor_payments
+                (payment_date, supplier_key, supplier_name, amount, mode,
+                 reference, narration, source, created_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                payment_date,
+                supplier_key,
+                supplier_name,
+                amount,
+                mode,
+                reference,
+                narration,
+                source,
+                created_by,
+            ),
+        )
+        payment_id = cursor.fetchone()[0]
+        for allocation in allocations:
+            cursor.execute(
+                """
+                INSERT INTO vendor_payment_allocations
+                    (vendor_payment_id, invoice_id, invoice_number, amount)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (
+                    payment_id,
+                    allocation["invoice_id"],
+                    allocation.get("invoice_number"),
+                    allocation["amount"],
+                ),
+            )
+        insert_audit_event(
+            f"vendor-payment-{payment_id}",
+            "vendor_payment_recorded",
+            {
+                "vendor_payment_id": payment_id,
+                "supplier_name": supplier_name,
+                "amount": f"{Decimal(str(amount)):.2f}",
+                "mode": mode,
+                "reference": reference,
+                "allocations": [
+                    {
+                        "invoice_number": item.get("invoice_number"),
+                        "amount": f"{Decimal(str(item['amount'])):.2f}",
+                    }
+                    for item in allocations
+                ],
+                "source": source,
+                "actor": created_by,
+            },
+            cursor=cursor,
+        )
+        connection.commit()
+    return get_vendor_payment(payment_id)
+
+
+def set_invoice_due_date(invoice_id: int, due_date: date | None) -> dict | None:
+    with get_connection() as connection, connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE invoices SET due_date = %s WHERE id = %s AND status = 'posted' RETURNING id",
+            (due_date, invoice_id),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            connection.rollback()
+            return None
+        insert_audit_event(
+            f"invoice-{invoice_id}",
+            "invoice_due_date_updated",
+            {
+                "invoice_id": invoice_id,
+                "due_date": due_date.isoformat() if due_date else None,
+                "actor": "dashboard_operator",
+            },
+            cursor=cursor,
+        )
+        connection.commit()
+    return get_posted_invoice_by_id(invoice_id)
 
 
 def list_posted_invoices_between(start: date, end: date) -> list[dict]:
@@ -1362,9 +1845,20 @@ def register_party_from_chat(
     gstin: str,
     language: str = "english",
     run_id: str | None = None,
+    *,
+    demo_only: bool = False,
+    source: str | None = None,
 ) -> None:
-    """Register a supplier after an explicit owner action in chat."""
+    """Register a supplier after an explicit owner action in chat or demo onboarding."""
     audit_run_id = run_id or "chat-vendor-registration"
+    payload = {
+        "supplier_name": name,
+        "gstin": gstin,
+        "actor": "chat_operator" if not demo_only else "demo_auto_onboarding",
+    }
+    if demo_only:
+        payload["demo_only"] = True
+        payload["source"] = source or "invoice_upload"
     with get_connection() as database_connection:
         with database_connection.cursor() as cursor:
             cursor.execute(
@@ -1379,8 +1873,8 @@ def register_party_from_chat(
             )
             insert_audit_event(
                 audit_run_id,
-                "vendor_registered_from_chat",
-                {"supplier_name": name, "gstin": gstin, "actor": "chat_operator"},
+                "demo_supplier_onboarded" if demo_only else "vendor_registered_from_chat",
+                payload,
                 cursor=cursor,
             )
         database_connection.commit()
@@ -1792,6 +2286,7 @@ TALLY_SETTING_FIELDS = (
     "igst_ledger",
     "round_off_ledger",
     "bank_ledger",
+    "cash_ledger",
     "discount_ledger",
     "freight_ledger",
     "other_charges_ledger",
@@ -2177,3 +2672,538 @@ def batch_exports_for_run(run_id: str) -> list[dict]:
         }
         for row in rows
     ]
+
+
+# --- Zoho Books -----------------------------------------------------------------
+
+
+_ZOHO_CONNECTION_COLUMNS = (
+    "id, data_center, organization_id, organization_name, organizations, "
+    "access_token_enc, refresh_token_enc, token_expires_at, scope, status, "
+    "connected_at, connected_by, last_error, updated_at"
+)
+
+
+def _zoho_connection_row(row, include_tokens: bool = False) -> dict:
+    record = {
+        "data_center": row[1],
+        "organization_id": row[2],
+        "organization_name": row[3],
+        "organizations": row[4] or [],
+        "token_expires_at": row[7].isoformat() if row[7] else None,
+        "scope": row[8],
+        "status": row[9],
+        "connected_at": row[10].isoformat() if row[10] else None,
+        "connected_by": row[11],
+        "last_error": row[12],
+        "updated_at": row[13].isoformat() if row[13] else None,
+    }
+    if include_tokens:
+        record["access_token_enc"] = row[5]
+        record["refresh_token_enc"] = row[6]
+    return record
+
+
+def get_zoho_connection(include_tokens: bool = False) -> dict | None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT {_ZOHO_CONNECTION_COLUMNS} FROM zoho_connections WHERE id = 1"
+        )
+        row = cursor.fetchone()
+    return _zoho_connection_row(row, include_tokens) if row else None
+
+
+def save_zoho_oauth_state(
+    state: str,
+    data_center: str,
+    ttl_minutes: int = 10,
+    flow: str = "settings",
+    conversation_id: str | None = None,
+) -> None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM zoho_oauth_states WHERE expires_at < now() OR used_at IS NOT NULL"
+        )
+        cursor.execute(
+            """
+            INSERT INTO zoho_oauth_states
+                (state, data_center, expires_at, flow, conversation_id)
+            VALUES (%s, %s, now() + make_interval(mins => %s), %s, %s)
+            """,
+            (state, data_center, ttl_minutes, flow, conversation_id),
+        )
+        database_connection.commit()
+
+
+def consume_zoho_oauth_state(state: str) -> dict | None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE zoho_oauth_states
+            SET used_at = now()
+            WHERE state = %s AND used_at IS NULL AND expires_at > now()
+            RETURNING data_center, flow, conversation_id
+            """,
+            (state,),
+        )
+        row = cursor.fetchone()
+        database_connection.commit()
+    if row is None:
+        return None
+    return {
+        "data_center": row[0],
+        "flow": row[1] or "settings",
+        "conversation_id": row[2],
+    }
+
+
+def save_zoho_connection(
+    *,
+    data_center: str,
+    organizations: list[dict],
+    organization_id: str | None,
+    organization_name: str | None,
+    access_token_enc: bytes,
+    refresh_token_enc: bytes | None,
+    token_expires_at: datetime,
+    scope: str | None,
+    actor: str = "dashboard_operator",
+) -> dict:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO zoho_connections (
+                id, data_center, organization_id, organization_name, organizations,
+                access_token_enc, refresh_token_enc, token_expires_at, scope, status,
+                connected_at, connected_by, last_error
+            )
+            VALUES (1, %s, %s, %s, %s, %s, %s, %s, %s, 'connected', now(), %s, NULL)
+            ON CONFLICT (id) DO UPDATE SET
+                data_center = EXCLUDED.data_center,
+                organization_id = EXCLUDED.organization_id,
+                organization_name = EXCLUDED.organization_name,
+                organizations = EXCLUDED.organizations,
+                access_token_enc = EXCLUDED.access_token_enc,
+                refresh_token_enc = EXCLUDED.refresh_token_enc,
+                token_expires_at = EXCLUDED.token_expires_at,
+                scope = EXCLUDED.scope,
+                status = 'connected',
+                connected_at = now(),
+                connected_by = EXCLUDED.connected_by,
+                last_error = NULL,
+                updated_at = now()
+            """,
+            (
+                data_center,
+                organization_id,
+                organization_name,
+                Json(organizations),
+                access_token_enc,
+                refresh_token_enc,
+                token_expires_at,
+                scope,
+                actor,
+            ),
+        )
+        insert_audit_event(
+            "zoho-connection",
+            "zoho_connected",
+            {
+                "actor": actor,
+                "data_center": data_center,
+                "organization_id": organization_id,
+                "organization_name": organization_name,
+                "organization_count": len(organizations),
+            },
+            cursor=cursor,
+        )
+        database_connection.commit()
+    return get_zoho_connection() or {}
+
+
+def update_zoho_tokens(
+    *,
+    access_token_enc: bytes,
+    refresh_token_enc: bytes | None,
+    token_expires_at: datetime,
+    scope: str | None = None,
+) -> None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE zoho_connections
+            SET access_token_enc = %s,
+                refresh_token_enc = COALESCE(%s, refresh_token_enc),
+                token_expires_at = %s,
+                scope = COALESCE(%s, scope),
+                status = 'connected',
+                last_error = NULL,
+                updated_at = now()
+            WHERE id = 1
+            """,
+            (access_token_enc, refresh_token_enc, token_expires_at, scope),
+        )
+        database_connection.commit()
+
+
+def mark_zoho_connection_error(error: str, status: str = "needs_reauth") -> None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE zoho_connections
+            SET status = %s, last_error = %s, updated_at = now()
+            WHERE id = 1
+            """,
+            (status, error[:1000]),
+        )
+        database_connection.commit()
+
+
+def update_zoho_organization(
+    organization_id: str,
+    organization_name: str | None,
+    actor: str = "dashboard_operator",
+) -> dict:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE zoho_connections
+            SET organization_id = %s, organization_name = %s, updated_at = now()
+            WHERE id = 1
+            """,
+            (organization_id, organization_name),
+        )
+        insert_audit_event(
+            "zoho-connection",
+            "zoho_settings_updated",
+            {
+                "actor": actor,
+                "organization_id": organization_id,
+                "organization_name": organization_name,
+            },
+            cursor=cursor,
+        )
+        database_connection.commit()
+    return get_zoho_connection() or {}
+
+
+def disconnect_zoho_connection(actor: str = "dashboard_operator") -> None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            UPDATE zoho_connections
+            SET organization_id = NULL,
+                organization_name = NULL,
+                organizations = '[]'::jsonb,
+                access_token_enc = NULL,
+                refresh_token_enc = NULL,
+                token_expires_at = NULL,
+                scope = NULL,
+                status = 'disconnected',
+                last_error = NULL,
+                updated_at = now()
+            WHERE id = 1
+            """
+        )
+        insert_audit_event(
+            "zoho-connection",
+            "zoho_disconnected",
+            {"actor": actor},
+            cursor=cursor,
+        )
+        database_connection.commit()
+
+
+_ZOHO_SETTING_FIELDS = (
+    "purchase_account_id",
+    "purchase_account_name",
+    "freight_account_id",
+    "other_charges_account_id",
+    "cess_account_id",
+    "tax_map",
+    "company_gstin",
+)
+
+
+def get_zoho_settings() -> dict:
+    defaults = {
+        "purchase_account_id": None,
+        "purchase_account_name": None,
+        "freight_account_id": None,
+        "other_charges_account_id": None,
+        "cess_account_id": None,
+        "tax_map": {},
+        "company_gstin": None,
+        "updated_at": None,
+    }
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT {', '.join(_ZOHO_SETTING_FIELDS)}, updated_at "
+            "FROM zoho_settings WHERE id = 1"
+        )
+        row = cursor.fetchone()
+    if row is not None:
+        result = dict(zip(_ZOHO_SETTING_FIELDS, row[:-1]))
+        result["tax_map"] = result.get("tax_map") or {}
+        result["updated_at"] = row[-1].isoformat() if row[-1] else None
+        defaults.update(result)
+    if not defaults.get("company_gstin"):
+        try:
+            defaults["company_gstin"] = get_tally_settings().get("company_gstin")
+        except psycopg.Error:
+            pass
+    return defaults
+
+
+def save_zoho_settings(values: dict, actor: str = "dashboard_operator") -> dict:
+    cleaned = {
+        "purchase_account_id": str(values.get("purchase_account_id") or "").strip() or None,
+        "purchase_account_name": str(values.get("purchase_account_name") or "").strip() or None,
+        "freight_account_id": str(values.get("freight_account_id") or "").strip() or None,
+        "other_charges_account_id": str(
+            values.get("other_charges_account_id") or ""
+        ).strip()
+        or None,
+        "cess_account_id": str(values.get("cess_account_id") or "").strip() or None,
+        "tax_map": values.get("tax_map") if isinstance(values.get("tax_map"), dict) else {},
+        "company_gstin": str(values.get("company_gstin") or "").strip().upper() or None,
+    }
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO zoho_settings (
+                id, purchase_account_id, purchase_account_name, freight_account_id,
+                other_charges_account_id, cess_account_id, tax_map, company_gstin
+            )
+            VALUES (1, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (id) DO UPDATE SET
+                purchase_account_id = EXCLUDED.purchase_account_id,
+                purchase_account_name = EXCLUDED.purchase_account_name,
+                freight_account_id = EXCLUDED.freight_account_id,
+                other_charges_account_id = EXCLUDED.other_charges_account_id,
+                cess_account_id = EXCLUDED.cess_account_id,
+                tax_map = EXCLUDED.tax_map,
+                company_gstin = EXCLUDED.company_gstin,
+                updated_at = now()
+            """,
+            (
+                cleaned["purchase_account_id"],
+                cleaned["purchase_account_name"],
+                cleaned["freight_account_id"],
+                cleaned["other_charges_account_id"],
+                cleaned["cess_account_id"],
+                Json(cleaned["tax_map"]),
+                cleaned["company_gstin"],
+            ),
+        )
+        insert_audit_event(
+            "zoho-settings",
+            "zoho_settings_updated",
+            {
+                "actor": actor,
+                "fields": [
+                    name
+                    for name, value in cleaned.items()
+                    if value not in (None, "", {})
+                ],
+                "tax_rates_mapped": sorted(cleaned["tax_map"].keys()),
+            },
+            cursor=cursor,
+        )
+        database_connection.commit()
+    return get_zoho_settings()
+
+
+def get_zoho_contact_link(supplier_key_value: str) -> dict | None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT supplier_key, supplier_name, zoho_contact_id,
+                   zoho_contact_name, gst_no, updated_at
+            FROM zoho_contact_links
+            WHERE supplier_key = %s
+            """,
+            (supplier_key_value,),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return None
+    return {
+        "supplier_key": row[0],
+        "supplier_name": row[1],
+        "zoho_contact_id": row[2],
+        "zoho_contact_name": row[3],
+        "gst_no": row[4],
+        "updated_at": row[5].isoformat() if row[5] else None,
+    }
+
+
+def save_zoho_contact_link(
+    *,
+    supplier_key_value: str,
+    supplier_name: str,
+    zoho_contact_id: str,
+    zoho_contact_name: str | None,
+    gst_no: str | None,
+    created: bool = False,
+    actor: str = "dashboard_operator",
+) -> dict:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO zoho_contact_links (
+                supplier_key, supplier_name, zoho_contact_id, zoho_contact_name, gst_no
+            )
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (supplier_key) DO UPDATE SET
+                supplier_name = EXCLUDED.supplier_name,
+                zoho_contact_id = EXCLUDED.zoho_contact_id,
+                zoho_contact_name = EXCLUDED.zoho_contact_name,
+                gst_no = EXCLUDED.gst_no,
+                updated_at = now()
+            """,
+            (
+                supplier_key_value,
+                supplier_name,
+                zoho_contact_id,
+                zoho_contact_name,
+                gst_no,
+            ),
+        )
+        insert_audit_event(
+            f"zoho-contact-{supplier_key_value}",
+            "zoho_contact_created" if created else "zoho_contact_linked",
+            {
+                "actor": actor,
+                "supplier_key": supplier_key_value,
+                "supplier_name": supplier_name,
+                "zoho_contact_id": zoho_contact_id,
+                "zoho_contact_name": zoho_contact_name,
+                "gst_no": gst_no,
+            },
+            cursor=cursor,
+        )
+        database_connection.commit()
+    return get_zoho_contact_link(supplier_key_value) or {}
+
+
+def delete_zoho_contact_link(supplier_key_value: str) -> None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM zoho_contact_links WHERE supplier_key = %s",
+            (supplier_key_value,),
+        )
+        database_connection.commit()
+
+
+_ZOHO_PUSH_COLUMNS = (
+    "id, run_id, organization_id, zoho_bill_id, bill_number, status, error, "
+    "request_summary, response_summary, created_by, created_at"
+)
+
+
+def _zoho_push_row(row) -> dict:
+    return {
+        "push_id": row[0],
+        "run_id": row[1],
+        "organization_id": row[2],
+        "zoho_bill_id": row[3],
+        "bill_number": row[4],
+        "status": row[5],
+        "error": row[6],
+        "request_summary": row[7] or {},
+        "response_summary": row[8] or {},
+        "created_by": row[9],
+        "created_at": row[10].isoformat() if row[10] else None,
+    }
+
+
+def get_zoho_created_push(run_id: str, organization_id: str) -> dict | None:
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT {_ZOHO_PUSH_COLUMNS}
+            FROM zoho_bill_pushes
+            WHERE run_id = %s AND organization_id = %s AND status = 'created'
+            ORDER BY created_at DESC
+            LIMIT 1
+            """,
+            (run_id, organization_id),
+        )
+        row = cursor.fetchone()
+    return _zoho_push_row(row) if row else None
+
+
+def list_zoho_pushes(run_id: str | None = None, limit: int = 50) -> list[dict]:
+    query = f"SELECT {_ZOHO_PUSH_COLUMNS} FROM zoho_bill_pushes"
+    params: list = []
+    if run_id is not None:
+        query += " WHERE run_id = %s"
+        params.append(run_id)
+    query += " ORDER BY created_at DESC LIMIT %s"
+    params.append(limit)
+    with get_connection() as database_connection, database_connection.cursor() as cursor:
+        cursor.execute(query, params)
+        rows = cursor.fetchall()
+    return [_zoho_push_row(row) for row in rows]
+
+
+def create_zoho_push(
+    *,
+    run_id: str,
+    organization_id: str,
+    status: str,
+    zoho_bill_id: str | None = None,
+    bill_number: str | None = None,
+    error: str | None = None,
+    request_summary: dict | None = None,
+    response_summary: dict | None = None,
+    actor: str = "dashboard_operator",
+) -> dict:
+    payload = {
+        "actor": actor,
+        "run_id": run_id,
+        "organization_id": organization_id,
+        "zoho_bill_id": zoho_bill_id,
+        "bill_number": bill_number,
+        "status": status,
+        "error": error,
+        "bill_summary": request_summary or {},
+    }
+    with get_connection() as database_connection:
+        with database_connection.cursor() as cursor:
+            try:
+                cursor.execute(
+                    f"""
+                    INSERT INTO zoho_bill_pushes (
+                        run_id, organization_id, zoho_bill_id, bill_number, status,
+                        error, request_summary, response_summary, created_by
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    RETURNING {_ZOHO_PUSH_COLUMNS}
+                    """,
+                    (
+                        run_id,
+                        organization_id,
+                        zoho_bill_id,
+                        bill_number,
+                        status,
+                        error[:2000] if error else None,
+                        Json(request_summary or {}),
+                        Json(response_summary or {}),
+                        actor,
+                    ),
+                )
+                row = cursor.fetchone()
+            except psycopg_errors.UniqueViolation:
+                database_connection.rollback()
+                existing = get_zoho_created_push(run_id, organization_id)
+                return {**(existing or {}), "duplicate": True}
+            insert_audit_event(
+                run_id,
+                "zoho_bill_created" if status == "created" else "zoho_bill_failed",
+                payload,
+                cursor=cursor,
+            )
+        database_connection.commit()
+    return _zoho_push_row(row)

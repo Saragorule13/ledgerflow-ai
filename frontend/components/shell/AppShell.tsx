@@ -22,6 +22,7 @@ function useNav(): NavItem[] {
     { href: "/approvals", label: "Approval Queue", icon: "approvals", badge: pending || undefined, tone: "warning" },
     { href: "/invoices", label: "Invoices", icon: "invoice" },
     { href: "/payments", label: "Payments", icon: "payments" },
+    { href: "/payables", label: "Payables", icon: "rupee" },
     { href: "/vendors", label: "Vendors", icon: "vendors" },
     { href: "/reports", label: "Reports", icon: "trend" },
     { href: "/audit", label: "Audit Trail", icon: "audit" },

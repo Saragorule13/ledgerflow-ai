@@ -317,11 +317,23 @@ class Turn:
     language: str = "english"
 
 
-def start_setup(current: dict, suppliers: list[dict], language: str = "english") -> Turn:
+def start_setup(
+    current: dict,
+    suppliers: list[dict],
+    language: str = "english",
+    *,
+    preset: dict | None = None,
+    start_step: str | None = None,
+) -> Turn:
     language = language if language in LANGUAGES else "english"
     draft = {name: current.get(name) for name in STEP_FIELDS if name != "suppliers"}
+    if preset:
+        for name in STEP_FIELDS:
+            if name != "suppliers" and name in preset and preset[name] is not None:
+                draft[name] = preset[name]
+    step = start_step if start_step in STEP_FIELDS else STEP_FIELDS[0]
     session = {
-        "step": STEP_FIELDS[0],
+        "step": step,
         "draft": draft,
         "suppliers": [],
         "known_suppliers": len(suppliers),

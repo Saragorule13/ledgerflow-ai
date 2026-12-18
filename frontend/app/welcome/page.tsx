@@ -120,7 +120,7 @@ const TAGS = [
   { label: "TallyPrime voucher ready", side: "right", top: "44%" },
 ] as const;
 
-const PROMPTS = ["Upload invoice", "Iska payment pending hai?", "Send payment reminder", "Export to Tally"];
+const PROMPTS = ["Upload invoice", "Iska payment pending hai?", "Record payment", "Send payment reminder", "Export to Tally", "Push to Zoho Books"];
 
 function Composer() {
   return (

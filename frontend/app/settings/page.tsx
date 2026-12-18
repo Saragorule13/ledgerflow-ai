@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { TallyMappingSettings } from "../../components/domain/TallyExport";
+import { ZohoMappingSettings } from "../../components/domain/ZohoBooks";
 import { StatusBadge } from "../../components/ui/Badges";
 import { ConfirmationDialog } from "../../components/ui/Dialogs";
 import { InlineNotice } from "../../components/ui/Feedback";
@@ -119,6 +120,12 @@ export default function SettingsPage() {
           <Card title="TallyPrime" subtitle="Ledger names used in exported purchase vouchers">
             <div id="tally">
               <TallyMappingSettings />
+            </div>
+          </Card>
+
+          <Card title="Zoho Books" subtitle="Connect Zoho and map accounts and GST rates for one-click bill push">
+            <div id="zoho">
+              <ZohoMappingSettings />
             </div>
           </Card>
 

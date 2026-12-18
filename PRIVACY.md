@@ -20,6 +20,8 @@ This document is the operator-facing data-flow map for LedgerFlow. The defaults 
 | Vendor/customer names, phones, GSTIN, email | Business records and matching | Phone/email redacted in logs; message bodies and email at rest encrypted; phone remains the routing key |
 | Approval candidate | Rules, approval UI, Tally export | HMAC-bound to the queued candidate; stale approvals are refused |
 | Tally files | Downloaded by the operator | HMAC-signed; a changed file is refused on download |
+| Business onboarding profile | Business name, GSTIN, bookkeeping preference, owner phone | Owner phone is stored in `business_profiles` to gate restarting onboarding/settings; business name and GSTIN prefill Tally/Zoho setup; chat-stored values follow the existing encrypted/redacted storage rules |
+| Zoho Books (optional) | Approved invoice pushed as a Zoho Bill when the operator clicks push: supplier name/GSTIN, bill number/date, line descriptions/HSN, quantities/rates, mapped tax IDs, totals | Explicit one-click only; OAuth access/refresh tokens stored AES-GCM encrypted and never displayed/logged; audit records connection and bill push; disconnect clears tokens |
 | Audit events | Dashboard/audit trail | PII-redacted, hash-chained, HMAC-signed |
 
 ## Superlinked models

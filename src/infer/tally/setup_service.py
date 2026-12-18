@@ -29,6 +29,19 @@ def setup_language(text: str, language_hint: str | None) -> str:
     return detected
 
 
+def _result(turn) -> dict:
+    return {
+        "reply": turn.reply,
+        "intent": "tally_setup",
+        "language": turn.language,
+        "data": {
+            "status": turn.status,
+            "active": turn.session is not None,
+            "step": turn.session["step"] if turn.session else None,
+        },
+    }
+
+
 def handle_tally_setup_text(conversation_id: str, text: str, actor: str, language_hint: str | None = None) -> dict | None:
     """Reply to a chat message if it starts or continues TallyPrime setup, else None.
 
@@ -51,13 +64,25 @@ def handle_tally_setup_text(conversation_id: str, text: str, actor: str, languag
     else:
         save_tally_setup_session(conversation_id, turn.session)
 
-    return {
-        "reply": turn.reply,
-        "intent": "tally_setup",
-        "language": turn.language,
-        "data": {
-            "status": turn.status,
-            "active": turn.session is not None,
-            "step": turn.session["step"] if turn.session else None,
-        },
-    }
+    return _result(turn)
+
+
+def begin_tally_setup(
+    conversation_id: str,
+    actor: str,
+    language: str,
+    *,
+    preset: dict | None = None,
+    start_step: str | None = None,
+) -> dict:
+    """Start Tally setup directly (used by onboarding) without a setup command."""
+    turn = start_setup(
+        get_tally_settings(),
+        list_tally_supplier_ledgers(),
+        language,
+        preset=preset,
+        start_step=start_step,
+    )
+    if turn.session is not None:
+        save_tally_setup_session(conversation_id, turn.session)
+    return _result(turn)

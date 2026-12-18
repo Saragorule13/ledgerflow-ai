@@ -526,6 +526,75 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [append, failure, language, refresh],
   );
 
+  // ---------------------------------------------------------------- Zoho Books
+  const exportToZoho = useCallback(
+    async (invoice: InvoiceSummary) => {
+      if (!invoice.runId) return;
+      const key = `zoho:${invoice.runId}`;
+      if (inFlightExports.current.has(key)) return;
+      inFlightExports.current.add(key);
+      setBusy(true);
+      setTyping(true);
+      try {
+        const result = await api.pushZohoBill(invoice.runId);
+        const billNumber = result.push.bill_number || result.push.zoho_bill_id || "created";
+        const billUrl = result.bill_url || result.push.bill_url;
+        const reconciledNote = result.reconciled
+          ? "\nZoho Books already had this bill, so I linked the existing record instead of creating a duplicate."
+          : "";
+        const demoNote = result.demo_non_gst
+          ? "\nDemo mode: this Zoho organization has GST disabled, so GST was posted as a non-tax demo line. Enable GST in Zoho Books for live use."
+          : "";
+        append({
+          id: newId(),
+          at: nowIso(),
+          from: "agent",
+          kind: "text",
+          language,
+          text:
+            say(
+              language,
+              "Your approved invoice has been pushed to Zoho Books as a Bill.",
+              "Aapka approved invoice Zoho Books mein Bill ke roop mein push ho gaya hai.",
+              "आपका स्वीकृत इनवॉइस Zoho Books में Bill के रूप में पुश हो गया है।",
+            ) +
+            `\nInvoice: ${invoice.invoiceNumber}\nBill: ${billNumber}\nAmount: ${formatINR(result.preview.total)}` +
+            (billUrl ? `\nOpen in Zoho Books: ${billUrl}` : "") +
+            reconciledNote +
+            demoNote,
+        });
+        void refresh(["audit"]);
+      } catch (error) {
+        const blockers = error instanceof ApiError ? error.blockers : [];
+        if (blockers.length) {
+          append({
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            language,
+            text:
+              say(
+                language,
+                `I can't push ${invoice.invoiceNumber} to Zoho Books yet:`,
+                `${invoice.invoiceNumber} abhi Zoho Books mein push nahi ho sakta:`,
+                `${invoice.invoiceNumber} अभी Zoho Books में पुश नहीं हो सकता:`,
+              ) +
+              "\n" +
+              blockers.map((blocker) => `• ${blocker}`).join("\n"),
+          });
+        } else {
+          append(failure(error, null));
+        }
+      } finally {
+        inFlightExports.current.delete(key);
+        setTyping(false);
+        setBusy(false);
+      }
+    },
+    [append, failure, language, refresh],
+  );
+
   const sendText = useCallback(
     async (raw: string) => {
       const text = raw.trim();
@@ -577,9 +646,44 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         );
         return;
       }
+      // "Export/Push to Zoho Books" acts on the invoice in focus.
+      if (
+        /\bzoho(\s*books)?\b/i.test(text) &&
+        !/\b(set\s*up|setup|configure|connect|disconnect|status)\b/i.test(text) &&
+        /\b(export|push|send|post|create|sync|record|add)\b/i.test(text)
+      ) {
+        update(id, { delivery: "read" });
+        if (!focus) {
+          append({
+            id: newId(),
+            at: nowIso(),
+            from: "agent",
+            kind: "text",
+            language,
+            text: say(
+              language,
+              "Send and approve an invoice first, then ask me to push it to Zoho Books.",
+              "Pehle invoice bhejo aur approve karo, phir Zoho Books push ke liye bolo.",
+              "पहले इनवॉइस भेजें और स्वीकृत करें, फिर Zoho Books पुश के लिए कहें।",
+            ),
+          });
+          return;
+        }
+        await exportToZoho({
+          runId: focus.runId,
+          invoiceNumber: focus.invoiceNumber,
+          total: focus.total,
+          supplier: "",
+          tax: null,
+          confidence: null,
+          status: "posted",
+          checks: { passed: 0, total: 0 },
+        });
+        return;
+      }
       await runText(text, id);
     },
-    [append, busy, exportToTally, focus, language, messages, runText, tallySetup, update],
+    [append, busy, exportToTally, exportToZoho, focus, language, messages, runText, tallySetup, update],
   );
 
   // ---------------------------------------------------------------- files

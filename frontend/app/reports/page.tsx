@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { DataTable, type Column } from "../../components/ui/DataTable";
 import { EmptyState, ErrorState, InlineNotice, LoadingSkeleton } from "../../components/ui/Feedback";
@@ -218,6 +219,21 @@ export default function ReportsPage() {
               </p>
             </Card>
           </div>
+
+          {report.payables && (
+            <Card
+              title="Vendor payables"
+              subtitle="What the business owes suppliers as of today"
+              action={<Link className="text-link small" href="/payables">Open payables</Link>}
+            >
+              <dl className="kv-grid">
+                <KeyValue label="Outstanding">{formatINR(report.payables.totals.outstanding)}</KeyValue>
+                <KeyValue label="Overdue">{formatINR(report.payables.totals.overdue_amount)}</KeyValue>
+                <KeyValue label="Not due">{formatINR(report.payables.totals.not_due)}</KeyValue>
+                <KeyValue label="Open bills">{report.payables.totals.open_invoices}</KeyValue>
+              </dl>
+            </Card>
+          )}
 
           <Card title="Vendors" subtitle="Sorted by purchases; open items are held or awaiting approval">
             <DataTable

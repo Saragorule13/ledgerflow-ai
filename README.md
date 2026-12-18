@@ -27,8 +27,8 @@ The need is not another accounting app. It is an agent that works inside WhatsAp
 |---|---|
 | **Workflow** — whose job is this, and how is it done today? | The owner or a part-time accountant of a small trading business. Today they retype bills from WhatsApp into Tally or Excel, check GSTINs by hand, match UPI credits to invoices by eye, and send payment reminders from memory. |
 | **Input** — what comes in, and in what form? | Invoice **photos** and **PDFs**, **voice notes** in English, Hindi, or Hinglish, **UPI/bank CSV** statements, and free-text **WhatsApp messages** such as *"Iska payment pending hai kya?"* |
-| **Action** — what does the agent produce or change? | A typed invoice record with line items, validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger** and can deliver a **TallyPrime purchase voucher** straight into the chat. It also exports **Payment vouchers**, **Debit Notes**, inventory vouchers, companion masters, and multi-voucher **batch files**. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. The owner can request **weekly/monthly/FY vendor reports** in the dashboard or WhatsApp. |
-| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, export, and reminder decision is written to a **tamper-evident audit trail**. Approval candidates and Tally files are HMAC-signed, so edits are detected. AI-written replies are rejected if they contain a number that is not in the verified facts. **324 automated tests** cover the rules, SIE adapters, TallyPrime vouchers/exports, reports, privacy/integrity controls, and chat workflows. |
+| **Action** — what does the agent produce or change? | A typed invoice record with line items, validation checks (including the vendor match), and an approval task. On approval it **posts to the ledger** and can deliver a **TallyPrime purchase voucher** straight into the chat. It also exports **Payment vouchers**, **Debit Notes**, inventory vouchers, companion masters, and multi-voucher **batch files**. For payments it **matches** them to invoices, flags partial payments and overpayments, and **drafts reminders** in the party's language. The owner can request **weekly/monthly/FY vendor reports** in the dashboard or WhatsApp, and track **vendor payables** (what is owed, due dates, part payments, and payments made to suppliers). |
+| **Proof** — how do you show it got it right? | Every number is checked against something independent: line items must add up to the total, and the invoice number, total, and GSTIN must appear in the **OCR text of the document**. Each rule records a pass or hold with a reason. Nothing is posted without an explicit human approval. Every approval, rejection, override, export, and reminder decision is written to a **tamper-evident audit trail**. Approval candidates and Tally files are HMAC-signed, so edits are detected. AI-written replies are rejected if they contain a number that is not in the verified facts. **401 automated tests** cover the rules, SIE adapters, TallyPrime vouchers/exports, reports, payables, privacy/integrity controls, and chat workflows. |
 
 ## How SIE is used
 
@@ -50,13 +50,32 @@ LedgerFlow uses one SIE API key for every model, from document understanding to 
 
 **Built to survive the real world.** All SIE calls go through [`sie_client.py`](src/infer/adapters/sie_client.py): one shared client, explicit timeouts, and SDK errors converted into errors the API handles. Extraction is the only required model. Every other capability is optional: if SIE is slow or unavailable, that step is skipped and the rule falls back to local logic, so a cold model can never block an invoice. Any model can be swapped with `SIE_MODEL_<CAPABILITY>`.
 
+## WhatsApp onboarding
+
+New businesses can onboard entirely in the simulator or live WhatsApp:
+
+```text
+START → language preference → business name → GSTIN
+→ bookkeeping software (1 TallyPrime / 2 Zoho Books / 3 None)
+→ Tally setup / Zoho setup in chat / finish
+```
+
+- **Bookkeeping choice:** accepts numbers, names, and Hinglish/Hindi equivalents; invalid replies re-prompt without losing progress.
+- **TallyPrime:** the Tally chat setup starts automatically with the business name and GSTIN already prefilled (starting at the voucher-type question). Saving completes onboarding; cancelling returns to the bookkeeping menu.
+- **Zoho Books:** the bot sends a one-time OAuth link in chat. After Zoho consent, the browser shows `/zoho/connected` with “return to WhatsApp and reply DONE”. The chat then selects the Zoho organization (auto if there is one), chooses the purchase account, auto-detects optional freight/other-charges/CESS accounts, maps GST rates to Zoho taxes (auto where unambiguous, asks only when ambiguous), and reviews/saves the mapping with the onboarding GSTIN. If Zoho is not configured on the server or encryption is not ready, the bot explains and returns to Tally/None instead of sending the user to Settings.
+- **None:** completes onboarding without connecting bookkeeping software.
+- **Business owner:** the first onboarding stores the owner phone and business profile. After that, only the owner number, a number in `WHATSAPP_ADMIN_NUMBERS`, or the simulator operator can restart onboarding or change bookkeeping setup; other live numbers get an owner-only reply.
+- **After completion:** the existing WhatsApp contact, party registration, and chat session activation behavior is preserved for invoices, payments, and reports.
+
 ## TallyPrime Export
 
 After an invoice is approved, ask in the chat *"Export to TallyPrime"* or press **Export approved invoice to TallyPrime**. LedgerFlow builds a purchase voucher, stores it, and sends it into the conversation as a downloadable document. The accountant imports it with **Alt+O → Import → Transactions**.
 
+For Zoho Books, ask *"Push to Zoho Books"* / *"Export to Zoho Books"* (or use the **Push to Zoho Books** quick prompt). LedgerFlow pushes the focused approved invoice as a Zoho Books Bill, replies with the bill number and link, and reports blockers if setup, mapping, or the connection is incomplete.
+
 - **Formats:** XML for every TallyPrime release ([official sample structure](https://help.tallysolutions.com/sample-xml/)). Native JSON for TallyPrime 7.0+ ([JSON import](https://help.tallysolutions.com/import-data-from-xml-or-json/)), marked experimental.
 - **Voucher:** an accounting invoice of type Purchase by default. When every line item is mapped to a Tally stock item it becomes an inventory voucher, so stock is updated too. The supplier is credited with the total; the purchase ledger and the input CGST + SGST (same state) or IGST (other state) ledgers are debited. Trade discount, freight, other charges, and CESS are posted to their own mapped ledgers, and the place of supply comes from the invoice when shown. RCM invoices are deliberately **not** auto-exported: self-assessed reverse-charge tax needs a manual review, and the export reports that blocker. A round-off of up to ₹1 is allowed. Entries always balance. Line items with HSN, quantity, rate, and GST go in the narration (and in the inventory entries when mapped), along with the LedgerFlow run ID and the supplier invoice number.
-- **Ledger mapping:** set under **Settings → TallyPrime**: company name and GSTIN, plus purchase, CGST, SGST, IGST, round-off, bank, discount, freight, other-charge, and CESS ledgers, with optional per-supplier ledger names. Unset values use defaults that are labelled as defaults on every export. Company GSTIN is required, because it decides how tax is split.
+- **Ledger mapping:** set under **Settings → TallyPrime**: company name and GSTIN, plus purchase, CGST, SGST, IGST, round-off, bank, cash, discount, freight, other-charge, and CESS ledgers, with optional per-supplier ledger names. Unset values use defaults that are labelled as defaults on every export. Company GSTIN is required, because it decides how tax is split.
 - **Payment vouchers:** a matched, partial, or overpaid UPI/bank payment can be exported as a Payment voucher (`GET`/`POST /payments/{id}/tally-export`). It debits the bank ledger, credits the payer ledger, uses the UTR as reference, and allocates the amount to the matched invoice (`Agst Ref`) or `On Account`. Overpayments carry a reconciliation warning.
 - **Debit Notes:** `GET`/`POST /runs/{id}/tally-debit-note` reverses an approved purchase invoice. The voucher debits the supplier, credits purchase/tax ledgers, returns mapped stock to the godown, and records the operator's reason in the narration and audit trail. A reason of at least 5 characters is required; a second debit note needs `{"force": true}`.
 - **Inventory vouchers:** map each supplier line description to a Tally stock item — `PUT /tally/stock-items` with `supplier_name` (blank for all suppliers), `item_description`, `stock_item_name`, `unit`, `godown`, `hsn_code`. When every line is mapped, the export is an **Inventory Voucher** (`ALLINVENTORYENTRIES` with quantity, rate, godown/batch and accounting allocation) and Tally updates stock. Otherwise it falls back to the accounting invoice and the response names the unmapped lines, so nothing is hidden.
@@ -67,6 +86,32 @@ After an invoice is approved, ask in the chat *"Export to TallyPrime"* or press 
 - **Batch export:** `POST /tally-exports/batch` with `since` / `until` (invoice date, `YYYY-MM-DD`), optional `run_ids`, `format`, `limit`, and `force`. It builds **one** import file containing many vouchers, stores it, and returns every skipped invoice with its reason (held, duplicate, already exported, missing mapping). Download with `GET /tally-exports/batch/{id}/download`.
 - **Setup in the chat:** owners who never open the dashboard can reply *"Set up Tally"*. LedgerFlow asks the same nine questions one at a time (company, GSTIN, voucher type, the five ledgers, and supplier ledger names as `Supplier = Ledger`). SKIP keeps the value shown, CLEAR removes it, and CANCEL stops. The questions come in English, Hinglish, or Hindi: the language of the request, else the language the chat is already using, and replying ENGLISH, HINGLISH, or HINDI switches mid-way. Hinglish and Hindi command words work too (chhodo / छोड़ें, hatao / हटाएं, radd karo / रद्द, haan / हाँ); ledger names stay exactly as typed. The GSTIN is checked for format and state code. Answers are kept as a draft for 30 minutes and saved only when the owner replies SAVE to the summary, or a number to change one answer first. The save is recorded in the audit trail with the chat as its channel. On live WhatsApp only the numbers in `WHATSAPP_ADMIN_NUMBERS` can do this, so vendors can't change the ledger mapping.
 - **Never exported:** invoices that are unapproved, rejected, held without a recorded override, duplicates, missing supplier, invoice number, total, or date, or failing the totals, GSTIN, or currency checks. These are re-checked at export time. Every export is written to the audit trail with its file hash.
+
+## Zoho Books
+
+Use Zoho Books instead of (or alongside) TallyPrime. Connect once in **Settings → Zoho Books** or through WhatsApp onboarding (`START → … → Zoho Books`), map the Zoho references, then push an approved invoice with one click from the invoice detail page.
+
+- **Setup:** create a Zoho API client (Authorization Code flow), register the callback URL, and set `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, and `ZOHO_REDIRECT_URI` (for example `http://localhost:8000/zoho/oauth/callback`). `ZOHO_DATA_CENTER` defaults to `in`; `com`, `eu`, `com.au`, `jp`, and `ca` are also supported. `PRIVACY_ENCRYPTION_ENABLED=true` and a valid `PRIVACY_MASTER_KEY` are required because OAuth tokens are stored encrypted.
+
+  For a local presentation using synthetic invoices only, `ZOHO_DEMO_MODE=true` allows a push to a Zoho organisation that has GST disabled. The flag is hard-ignored outside local/development/demo/test environments, never applies in production, records a `demo_zoho_non_gst_bypass` audit event, is labelled in the preview/response, and posts GST as a non-tax demo line so the bill total still matches the invoice.
+- **OAuth:** the dashboard starts a single-use state-protected authorization flow. The callback exchanges the code, fetches the Zoho organizations, stores encrypted access and refresh tokens, and redirects back to Settings. Tokens are never returned to the browser or written to logs/audit. Refresh happens only when the access token is close to expiry; a failed refresh marks the connection **needs reauth**.
+- **Mapping:** select the Zoho Books organization, company GSTIN, purchase account, optional freight / other-charges / CESS accounts, and a Zoho tax/tax-group ID for each GST rate used by invoices. Zoho chart of accounts and taxes are loaded live from Zoho. Missing mappings block the push with a specific reason instead of posting a wrong tax entry.
+- **One-click push:** after approval, the invoice detail shows a **Zoho Books** card with a preview (organization, vendor, bill number, date, line count, tax, total). The button creates a purchase **Bill** through `POST /books/v3/bills`. Line items carry description, quantity, rate, HSN and mapped GST tax ID. Trade discount is pro-rated before tax, freight/other/CESS become separate mapped lines, a round-off up to ₹1 becomes a header adjustment, and RCM or non-INR invoices are blocked. Missing vendor contacts are created automatically; ambiguous matches are blocked.
+- **No duplicate bills:** a successful push is unique per run and organization in LedgerFlow, and the push preflights Zoho bills by bill number and vendor. Repeating the action shows the existing Zoho bill instead of creating another; a retry after a timeout reconciles an existing bill when found. Failed attempts are recorded and can be retried.
+- **Audit:** connection, disconnection, mapping changes, contact creation, and every bill push (created or failed) are written to the hash-chained audit trail. The push history appears on the invoice card.
+
+## Vendor Payables
+
+**Dashboard → Payables** tracks what the business owes suppliers, separate from incoming customer receipts in Payments.
+
+- **Payments made:** cash, bank, UPI, cheque, or other; optional reference and narration. Payments are allocated to one or more posted bills, with any remainder kept as **On Account**.
+- **Due dates:** vendor credit terms (default 30 days) drive due dates; an individual invoice's due date can be overridden. Credit terms are saved per vendor.
+- **Aged payables:** not due, 1–30, 31–60, 61–90, and 90+ days overdue, with per-vendor outstanding and oldest-due figures.
+- **Open bills:** unpaid/part-paid bills show invoice date, due date, paid/balance, and a **Record payment** action.
+- **WhatsApp:** type `mark INV-1042 paid 5000 by UPI` (or `paid INV-1042 cash`, `mark paid` with an invoice in focus). The agent parses the invoice, amount, mode, and optional reference, asks for YES/NO confirmation, then records the payment and allocation.
+- **Guided chat flow:** type `Record payment` (or `pay vendor`, `payment record karo`) with no invoice to walk through it: pick a vendor from open bills, pick a bill or reply `ACCOUNT` for an on-account payment, enter amount/mode/reference (or `FULL` for the balance), then confirm YES/NO. The simulator also has a **Record payment** quick prompt.
+- **TallyPrime:** each payment can be exported as a Payment voucher (`GET/POST /vendor-payments/{id}/tally-export`). Cash payments use the **Cash** ledger; bank/UPI/cheque use the **Bank** ledger. Supplier is debited, funding ledger credited, and each bill gets an `Agst Ref` allocation.
+- **Reports:** the vendor report response includes a `payables` block (totals, ageing, bills, vendors, credit terms), and the Reports page shows a payables summary card.
 
 ## Vendor Reports
 
@@ -127,7 +172,7 @@ Payment CSV → parse → match (regex + GLiNER2 references + bge-m3 payer simil
 | Documents and audio | PyMuPDF (PDF rendering), ffmpeg (voice notes) |
 | Messaging | Meta WhatsApp Cloud API, Twilio, Evolution API, and WAHA adapters, with signature checks |
 | Frontend | Next.js 15, React 19, TypeScript; no UI libraries |
-| Testing | pytest (324 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
+| Testing | pytest (373 tests, fake SIE clients, no network), TypeScript checks, Next.js production build |
 
 ## Demo
 
@@ -141,6 +186,7 @@ The demo runs inside the **LedgerFlow WhatsApp Simulator** in the dashboard, whi
 6. Approve the reminder. Open the Audit Trail to see every decision with its reason.
 7. Open **Reports** to switch between this week, this month, and this FY; inspect GST, ageing, and vendor rows.
 8. Open **Settings → Privacy and integrity** to see encryption, retention, DLP, and the audit-chain result. Ask *"monthly report"* in the simulator for the WhatsApp version.
+9. Open **Payables** to see unpaid bills, aged buckets, and record a part payment. In the simulator, type `record payment`, pick a vendor and bill, enter `500 UPI UTR123`, reply `yes`, then export the vendor Payment voucher. The one-shot `mark INV-1042 paid 5000 by UPI` still works too.
 
 **Collection reminders without a payment.** After an invoice is posted, type *"Send payment reminder"* (or *"Send payment reminder for INV-1205001"*). LedgerFlow works out the outstanding amount from the database: the full total if nothing was received, the total minus receipts after a part payment, and no reminder if the invoice is paid. It replies:
 
@@ -165,7 +211,7 @@ Get-ChildItem db/migrations/*.sql | Sort-Object Name | ForEach-Object {
 $env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m infer.seed
 ```
 
-**2. Configuration.** Copy `.env.example` to `.env` and set `SIE_API_KEY`. For anything beyond local demos, also set a 32-byte `PRIVACY_MASTER_KEY` (`openssl rand -base64 32`), `PRIVACY_ENCRYPTION_ENABLED=true`, and `API_KEY`. Never commit `.env`.
+**2. Configuration.** Copy `.env.example` to `.env` and set `SIE_API_KEY`. For anything beyond local demos, also set a 32-byte `PRIVACY_MASTER_KEY` (`openssl rand -base64 32`), `PRIVACY_ENCRYPTION_ENABLED=true`, and `API_KEY`. Never commit `.env`. For Zoho Books, also set `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REDIRECT_URI`, and optionally `ZOHO_DATA_CENTER` (default `in`). For a local demo of a new supplier, set `DEMO_ALLOW_NEW_SUPPLIERS=true`; the bypass is demo-only, audited, and ignored in production.
 
 **2b. Protect existing data (one-off).** If you are upgrading an existing database, encrypt its media and redact old message rows:
 
@@ -216,11 +262,11 @@ cd frontend; npm install; npm run dev
 ## Verification
 
 ```powershell
-$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 324 tests
+$env:PYTHONPATH = "src"; .\.venv\Scripts\python.exe -m pytest -q   # backend: 373 tests
 cd frontend; npm run lint; npm run build                            # types and production build
 ```
 
-The tests replace SIE with fake clients, so they run offline. They cover upload checks, extraction parsing, every validation rule, OCR evidence, HSN search and rerank, vendor and payment matching, reminders and translation checks, guardrail parsing, PII redaction, encryption/DLP, audit-chain and export integrity, vendor reports, TallyPrime vouchers/batches, and the approval routes.
+The tests replace SIE and Zoho with fake clients, so they run offline. They cover upload checks, extraction parsing, every validation rule, OCR evidence, HSN search and rerank, vendor and payment matching, reminders and translation checks, guardrail parsing, PII redaction, encryption/DLP, audit-chain and export integrity, vendor reports, TallyPrime vouchers/batches, Zoho Books OAuth/mapping/bill push, WhatsApp onboarding including Tally/Zoho setup, and the approval routes.
 
 ## Key API routes
 
@@ -232,8 +278,16 @@ The tests replace SIE with fake clients, so they run offline. They cover upload 
 | `POST /reminders/{id}/approve` · `/reject` | Decide on a payment reminder; collection reminders are delivered on approval |
 | `POST /reminders/collection`, `GET /invoices/{number}/reminders` | Draft a collection reminder for a posted invoice; list an invoice's reminders |
 | `GET /runs`, `/runs/{id}`, `/invoices`, `/payments`, `/audit-events` | Data for the dashboard |
-| `GET /reports/summary` | Owner vendor report: purchases, payments, GST, outstanding, and ageing for week/month/FY |
+| `GET /reports/summary` | Owner vendor report: purchases, payments, GST, outstanding, ageing, and payables for week/month/FY |
 | `GET /audit-events/verify`, `GET /privacy/status` | Verify the audit chain; read privacy mode, retention, encryption, and DLP status |
+| `GET /payables` | Vendor payables report: totals, ageing buckets, open bills, vendors, credit terms |
+| `GET` / `POST /vendor-payments` | List or record payments made to suppliers with invoice allocations |
+| `PUT /payables/credit-terms`, `PUT /payables/invoices/{id}/due-date` | Set vendor credit days or an invoice-level due date |
+| `GET` / `POST /vendor-payments/{id}/tally-export` | Preview or export a vendor Payment voucher |
+| `GET` / `POST /runs/{id}/zoho-bill` | Preview eligibility and payload, or push an approved invoice to Zoho Books as a Bill |
+| `GET /zoho/status`, `GET /zoho/masters` | Zoho connection/mapping status; load Zoho accounts and taxes |
+| `GET /zoho/oauth/start`, `GET /zoho/oauth/callback` | Start the Zoho OAuth flow; public state-protected callback |
+| `PUT /zoho/settings`, `POST /zoho/disconnect` | Save organization/account/tax mapping; revoke and clear the connection |
 | `GET` / `POST /runs/{id}/tally-export` | Check eligibility and preview, or generate and store a TallyPrime voucher |
 | `GET` / `POST /runs/{id}/tally-debit-note` | Preview or create a Debit Note that reverses an approved invoice |
 | `GET` / `POST /payments/{id}/tally-export` | Preview or create a Payment voucher for a matched payment |
@@ -253,19 +307,23 @@ src/infer/privacy/    PII redaction, tokenization, encryption, DLP, retention
 src/infer/rules/      Validation, matching, reminder, and reply rules
 src/infer/tally/      Vouchers, exports, masters, stock mappings, payments, debit notes
 src/infer/reports.py  Weekly/monthly/FY vendor report engine
+src/infer/payables.py Vendor payments, due dates, allocations, and aged payables
+src/infer/zoho/       Zoho Books OAuth, mapping, bill builder, and idempotent push
+src/infer/onboarding.py WhatsApp/simulator onboarding and bookkeeping setup flow
 src/infer/graph/      LangGraph approval workflow
 src/infer/api.py      FastAPI routes
 db/migrations/        PostgreSQL schema
-frontend/             Next.js dashboard, reports, and WhatsApp Simulator
+frontend/             Next.js dashboard, payables, reports, and WhatsApp Simulator
 scripts/              Demo data, SIE warm-up, privacy maintenance, audit verification
 tests/                pytest suite
 ```
 
 ## Limitations
 
-- The HSN catalogue is a starter list of common headings, not the full CBIC master, and the mock GSTR-2B check uses a fixed list of GSTINs.
+- The HSN catalogue is a starter list of common headings, not the full CBIC master, and the mock GSTR-2B check uses a fixed list of GSTINs. For local demos, `DEMO_ALLOW_NEW_SUPPLIERS=true` accepts a valid new-supplier GSTIN not in that list with a clear demo reason, onboards the supplier to vendor records, and records a demo-only audit event; malformed GSTINs still hold and the flag is ignored outside local/development/demo/test environments.
 - Marathi reminder translations currently fail the number check, so they are sent in English.
-- Reverse-charge (RCM) purchases are detected but deliberately blocked from automatic export; the owner must review and enter them in TallyPrime manually.
+- Reverse-charge (RCM) purchases are detected but deliberately blocked from automatic export; the owner must review and enter them in TallyPrime (or Zoho Books) manually.
+- Zoho Books v1 pushes approved purchase invoices as **Bills** only; vendor payments and debit notes are not pushed yet. Live use needs a Zoho API client, encryption enabled, and configured account/tax mappings.
 - Application-level encryption covers media, WhatsApp message bodies, and email. Structured business fields (invoice numbers, amounts, GSTIN) stay queryable for rules/Tally and rely on database/disk encryption and access control.
 - Vendor reports are on-demand only; there is no scheduler for automatic weekly/monthly pushes yet.
 - Dashboard access is optional HTTP Basic auth (`DASHBOARD_USERNAME`/`DASHBOARD_PASSWORD`). Add real user accounts before exposing it beyond a trusted operator.

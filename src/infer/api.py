@@ -1,7 +1,6 @@
 import hashlib
 import json
 import logging
-import re
 import secrets
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
@@ -18,7 +17,12 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from langgraph.types import Command
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -33,6 +37,7 @@ from infer.adapters.evolution_whatsapp import (
 )
 from infer.adapters.fake_extractor import extract_invoice
 from infer.adapters.file_upload import (
+    ALLOWED_FILES,
     UploadValidationError,
     store_upload,
 )
@@ -62,6 +67,7 @@ from infer.adapters.voice_notes import VoiceNoteError, normalize_voice_note
 from infer.adapters.waha_whatsapp import (
     download_waha_media,
     parse_waha_event,
+    send_waha_poll,
     send_waha_text,
     verify_waha_secret,
 )
@@ -93,6 +99,9 @@ from infer.chat_intents import (
     detect_chat_intent,
     localize,
 )
+from infer.chat_intents import (
+    format_inr as format_inr_text,
+)
 from infer.chat_text import say
 from infer.config import get_settings
 from infer.database import (
@@ -100,9 +109,9 @@ from infer.database import (
     archive_demo_approval_runs,
     candidate_hash,
     check_database,
-    delete_whatsapp_onboarding,
     get_approval_run,
     get_approval_run_detail,
+    get_business_profile,
     get_chat_session,
     get_existing_invoice_keys,
     get_open_invoices,
@@ -110,6 +119,7 @@ from infer.database import (
     get_party_names,
     get_pending_approval_runs,
     get_pending_reminder_drafts,
+    get_posted_invoice_by_id,
     get_reminder_draft,
     get_reminders_for_invoice,
     get_tally_batch_export,
@@ -128,6 +138,7 @@ from infer.database import (
     list_tally_exports,
     list_tally_stock_items,
     list_tally_supplier_ledgers,
+    list_vendor_payments,
     mark_approval_run_rejected,
     mark_reminder_decided,
     override_held_approval_run,
@@ -139,11 +150,12 @@ from infer.database import (
     save_tally_settings,
     save_tally_stock_item,
     save_tally_supplier_ledger,
+    save_vendor_credit_term,
     save_whatsapp_contact,
     save_whatsapp_message,
-    save_whatsapp_onboarding,
     search_hsn_codes,
     search_party_embeddings,
+    set_invoice_due_date,
     update_whatsapp_contact_language,
     update_whatsapp_message,
     upsert_party_embedding,
@@ -164,6 +176,17 @@ from infer.language import (
     parse_language_command,
     parse_language_option,
 )
+from infer.onboarding import handle_onboarding_message
+from infer.payables import (
+    VendorPaymentError,
+    advance_vendor_payment_flow,
+    confirm_mark_paid,
+    generate_payables_report,
+    is_guided_payment_request,
+    prepare_mark_paid,
+    record_vendor_payment,
+    start_vendor_payment_flow,
+)
 from infer.privacy.crypto import validate_privacy_config, verify_hmac
 from infer.privacy.dlp import screen_outbound
 from infer.privacy.logging import install_log_redaction
@@ -182,6 +205,8 @@ from infer.rules.duplicate_rules import ExistingInvoice, validate_duplicate_invo
 from infer.rules.evidence_rules import validate_document_evidence
 from infer.rules.gst_rules import (
     GSTIN_PATTERN,
+    demo_new_supplier_bypass,
+    demo_new_suppliers_allowed,
     validate_blocked_categories,
     validate_gstin_format,
     validate_mock_gstr_2b,
@@ -189,7 +214,7 @@ from infer.rules.gst_rules import (
 from infer.rules.hsn_matching import HSNCandidate, validate_hsn_predictions
 from infer.rules.hsn_rules import validate_invoice_hsn
 from infer.rules.invoice_rules import validate_invoice_totals
-from infer.rules.party_matching import PartyCandidate, match_party
+from infer.rules.party_matching import PartyCandidate, PartyMatchResult, match_party
 from infer.rules.payment_matching import (
     OpenInvoice,
     match_payments,
@@ -209,18 +234,50 @@ from infer.tally.service import ExportBlocked as TallyExportBlocked
 from infer.tally.service import ExportNotFound as TallyExportNotFound
 from infer.tally.service import MastersUnavailable as TallyMastersUnavailable
 from infer.tally.service import PaymentExportNotFound as TallyPaymentNotFound
+from infer.tally.service import (
+    VendorPaymentExportNotFound as TallyVendorPaymentNotFound,
+)
 from infer.tally.service import build_masters as build_tally_masters
 from infer.tally.service import create_batch_export as create_tally_batch
 from infer.tally.service import create_debit_note as create_tally_debit_note
 from infer.tally.service import create_export as create_tally
 from infer.tally.service import export_payment as export_tally_payment
+from infer.tally.service import export_vendor_payment as export_tally_vendor_payment
 from infer.tally.service import preview_debit_note as preview_tally_debit_note
 from infer.tally.service import preview_export as preview_tally
 from infer.tally.service import preview_payment_export as preview_tally_payment
+from infer.tally.service import (
+    preview_vendor_payment_export as preview_tally_vendor_payment,
+)
 from infer.tally.setup_chat import is_setup_request as is_tally_setup_request
 from infer.tally.setup_chat import t as tally_setup_text
 from infer.tally.setup_service import handle_tally_setup_text
 from infer.tally.stock_items import item_key as stock_item_key
+from infer.zoho.errors import (
+    ZohoAlreadyPushed,
+    ZohoAPIError,
+    ZohoAuthError,
+    ZohoBlocked,
+    ZohoConfigError,
+    ZohoConnectionError,
+    ZohoEncryptionRequired,
+    ZohoError,
+    ZohoNotConfigured,
+    ZohoNotConnected,
+    ZohoRateLimitError,
+    ZohoRunNotFound,
+    ZohoValidationError,
+)
+from infer.zoho.service import (
+    complete_zoho_oauth,
+    disconnect_zoho,
+    get_zoho_masters,
+    get_zoho_status,
+    preview_zoho_bill,
+    push_zoho_bill,
+    save_zoho_mapping,
+    start_zoho_oauth,
+)
 
 settings = get_settings()
 validate_privacy_config()
@@ -393,11 +450,31 @@ def _phone_digits(sender_id: str) -> str:
     return "".join(character for character in sender_id if character.isdigit())
 
 
+def is_whatsapp_sender_allowed(sender_id: str) -> bool:
+    """Return whether an inbound WhatsApp sender may trigger automation."""
+    configured = {
+        _phone_digits(number)
+        for number in settings.whatsapp_allowed_numbers.split(",")
+    }
+    configured.discard("")
+    return not configured or _phone_digits(sender_id) in configured
+
+
 def is_whatsapp_admin(sender_id: str) -> bool:
     """Owner numbers from WHATSAPP_ADMIN_NUMBERS; compared on digits so +91 and whatsapp: prefixes match."""
     admins = {_phone_digits(number) for number in settings.whatsapp_admin_numbers.split(",")}
     admins.discard("")
     return _phone_digits(sender_id) in admins
+
+
+def is_whatsapp_owner(sender_id: str) -> bool:
+    if is_whatsapp_admin(sender_id):
+        return True
+    profile = get_business_profile()
+    owner_phone = str((profile or {}).get("owner_phone") or "")
+    owner_digits = _phone_digits(owner_phone)
+    sender_digits = _phone_digits(sender_id)
+    return bool(owner_digits and sender_digits and owner_digits == sender_digits)
 
 
 def is_vendor_registration_request(normalized: str) -> bool:
@@ -423,6 +500,204 @@ def is_vendor_registration_request(normalized: str) -> bool:
             "supplier add",
         )
     )
+
+
+def _chat_download_link(export_id: int | str | None) -> str:
+    if not export_id:
+        return ""
+    base = str(settings.frontend_url or "").rstrip("/")
+    return f"{base}/backend/tally-exports/{export_id}/download" if base else ""
+
+
+def _resolve_chat_run_id(saved_session: dict | None, text: str) -> str | None:
+    invoice_number = invoice_number_from_text(text)
+    if invoice_number:
+        target = invoice_number.casefold()
+        for run in list_approval_runs(limit=100):
+            candidate = run.get("candidate") or {}
+            if (
+                str(candidate.get("invoice_number") or "").strip().casefold()
+                == target
+                and run.get("run_id")
+            ):
+                return str(run["run_id"])
+    run_id = (saved_session or {}).get("active_run_id")
+    return str(run_id) if run_id else None
+
+
+def is_tally_export_request(text: str) -> bool:
+    low = " ".join((text or "").casefold().split())
+    return "tally" in low and not is_tally_setup_request(text)
+
+
+def is_zoho_push_request(text: str) -> bool:
+    low = " ".join((text or "").casefold().split())
+    if "zoho" not in low:
+        return False
+    if any(
+        word in low
+        for word in (
+            "set up",
+            "setup",
+            "configure",
+            "connect",
+            "disconnect",
+            "status",
+            "settings",
+            "oauth",
+        )
+    ):
+        return False
+    return any(
+        word in low
+        for word in ("export", "push", "send", "post", "create", "sync", "record", "add")
+    )
+
+
+def handle_live_tally_export(
+    text: str, saved_session: dict | None, language: str
+) -> str:
+    run_id = _resolve_chat_run_id(saved_session, text)
+    if not run_id:
+        return localize(
+            language,
+            "Send and approve an invoice first, then ask me to export it to TallyPrime.",
+            "Pehle invoice bhejo aur approve karo, phir TallyPrime export ke liye bolo.",
+            "पहले इनवॉइस भेजें और स्वीकृत करें, फिर TallyPrime निर्यात के लिए कहें।",
+        )
+    export_format = "json" if "json" in text.casefold() else "xml"
+    try:
+        record = create_tally(run_id, export_format)
+    except TallyExportAlreadyExists as error:
+        existing = (error.exports or [{}])[0]
+        link = _chat_download_link(existing.get("export_id"))
+        reply = localize(
+            language,
+            "This invoice was already exported to TallyPrime.",
+            "Yeh invoice pehle hi TallyPrime mein export ho chuka hai.",
+            "यह इनवॉइस पहले ही TallyPrime में निर्यात हो चुका है।",
+        )
+        return reply + (f"\nDownload: {link}" if link else "")
+    except TallyExportBlocked as error:
+        blockers = error.eligibility.blockers or ["Export checks failed."]
+        return (
+            localize(
+                language,
+                "I can't export this invoice to TallyPrime yet:",
+                "Yeh invoice abhi TallyPrime mein export nahi ho sakta:",
+                "यह इनवॉइस अभी TallyPrime में निर्यात नहीं हो सकता:",
+            )
+            + "\n"
+            + "\n".join(f"• {item}" for item in blockers)
+        )
+    except TallyExportNotFound:
+        return localize(
+            language,
+            "I don't have that invoice in the approval queue.",
+            "Yeh invoice approval queue mein nahi mila.",
+            "यह इनवॉइस approval queue में नहीं मिला।",
+        )
+    lines = [
+        localize(
+            language,
+            "TallyPrime purchase voucher ready.",
+            "TallyPrime purchase voucher taiyaar hai.",
+            "TallyPrime खरीद वाउचर तैयार है।",
+        ),
+        f"Invoice: {record.get('invoice_number', '')}",
+        f"File: {record.get('file_name', '')}",
+        f"Format: TallyPrime {'JSON (7.0+)' if export_format == 'json' else 'XML'}",
+    ]
+    total = (record.get("summary") or {}).get("total_amount")
+    if total:
+        lines.append(f"Amount: {format_inr_text(total)}")
+    link = _chat_download_link(record.get("export_id"))
+    if link:
+        lines.append(f"Download: {link}")
+    return "\n".join(lines)
+
+
+def handle_live_zoho_push(
+    text: str, saved_session: dict | None, language: str, sender_id: str
+) -> str:
+    run_id = _resolve_chat_run_id(saved_session, text)
+    if not run_id:
+        return localize(
+            language,
+            "Send and approve an invoice first, then ask me to push it to Zoho Books.",
+            "Pehle invoice bhejo aur approve karo, phir Zoho Books push ke liye bolo.",
+            "पहले इनवॉइस भेजें और स्वीकृत करें, फिर Zoho Books पुश के लिए कहें।",
+        )
+    try:
+        result = push_zoho_bill(run_id, actor=f"whatsapp:{_phone_digits(sender_id)}")
+    except ZohoAlreadyPushed as error:
+        push = error.push or {}
+        bill_number = (
+            push.get("bill_number") or push.get("zoho_bill_id") or "unknown"
+        )
+        reply = localize(
+            language,
+            f"This invoice is already pushed to Zoho Books as bill {bill_number}.",
+            f"Yeh invoice pehle hi Zoho Books mein bill {bill_number} ke roop mein push ho chuka hai.",
+            f"यह इनवॉइस पहले ही Zoho Books में bill {bill_number} के रूप में पुश हो चुका है।",
+        )
+        bill_url = push.get("bill_url")
+        return reply + (f"\nOpen: {bill_url}" if bill_url else "")
+    except ZohoBlocked as error:
+        blockers = error.blockers or ["Zoho Books checks failed."]
+        return (
+            localize(
+                language,
+                "I can't push this invoice to Zoho Books yet:",
+                "Yeh invoice abhi Zoho Books mein push nahi ho sakta:",
+                "यह इनवॉइस अभी Zoho Books में पुश नहीं हो सकता:",
+            )
+            + "\n"
+            + "\n".join(f"• {item}" for item in blockers)
+        )
+    except ZohoError as error:
+        return localize(
+            language,
+            f"I can't push this invoice to Zoho Books yet: {error}",
+            f"Yeh invoice abhi Zoho Books mein push nahi ho sakta: {error}",
+            f"यह इनवॉइस अभी Zoho Books में पुश नहीं हो सकता: {error}",
+        )
+    push = result.get("push") or {}
+    bill_number = push.get("bill_number") or push.get("zoho_bill_id") or "created"
+    bill_url = result.get("bill_url") or push.get("bill_url")
+    lines = [
+        localize(
+            language,
+            "Pushed to Zoho Books as a Bill.",
+            "Zoho Books mein Bill ke roop mein push ho gaya.",
+            "Zoho Books में Bill के रूप में पुश हो गया।",
+        ),
+        f"Bill: {bill_number}",
+    ]
+    total = (result.get("preview") or {}).get("total")
+    if total:
+        lines.append(f"Amount: {format_inr_text(total)}")
+    if bill_url:
+        lines.append(f"Open: {bill_url}")
+    if result.get("reconciled"):
+        lines.append(
+            localize(
+                language,
+                "An existing Zoho Books bill was linked instead of creating a duplicate.",
+                "Duplicate banane ke bajaye existing Zoho bill link kar diya.",
+                "डुप्लिकेट बनाने के बजाय मौजूदा Zoho bill लिंक कर दिया।",
+            )
+        )
+    if result.get("demo_non_gst"):
+        lines.append(
+            localize(
+                language,
+                "Demo mode: this Zoho organization has GST disabled; GST was posted as a non-tax demo line.",
+                "Demo mode: is Zoho organization mein GST disabled hai; GST non-tax demo line mein post hua.",
+                "डेमो मोड: इस Zoho organization में GST disabled है; GST non-tax demo line में पोस्ट हुआ।",
+            )
+        )
+    return "\n".join(lines)
 
 
 def register_vendor_from_run(run_id: str | None, language: str) -> tuple[str, dict]:
@@ -509,12 +784,66 @@ def resolve_whatsapp_approval(
     return say(language, "approval_unsupported")
 
 
-def _remember_reminder_pending(conversation_id: str, result: dict) -> None:
-    """Arm the next turn after a reminder lookup.
+def _waha_demo_polls_enabled() -> bool:
+    """Poll approvals are deliberately limited to a local/demo WAHA setup."""
+    return bool(
+        settings.whatsapp_provider == "waha"
+        and settings.waha_demo_polls
+        and settings.whatsapp_send_enabled
+        and settings.app_env.casefold() in {"local", "development", "demo", "test"}
+    )
 
-    ``no_invoice`` asks which invoice; a ready draft stores the reminder id so a
-    later "yes" sends it instead of starting intent detection over.
-    """
+
+def _handle_waha_poll_vote(message: InboundMessage, queued: dict) -> None:
+    """Resolve a WAHA poll vote against the poll saved for this chat."""
+    conversation_id = f"whatsapp:{_phone_digits(message.sender_id)}"
+    session = get_chat_session(conversation_id) or {}
+    dialogue = session.get("dialogue") or {}
+    expected_poll_id = str(dialogue.get("waha_approval_poll_id") or "")
+    approval_id = str(dialogue.get("waha_approval_id") or "")
+    language = resolve_reply_language(
+        message.text,
+        session.get("language"),
+        preference=(get_whatsapp_contact(message.sender_id) or {}).get("language"),
+    )
+
+    if not expected_poll_id or message.poll_id != expected_poll_id or not approval_id:
+        reply = say(language, "approval_poll_unknown")
+    elif not is_whatsapp_owner(message.sender_id):
+        reply = say(language, "action_owner_only")
+    else:
+        choice = (message.poll_options or [message.text or ""])[0].casefold().strip()
+        if choice.startswith("approve"):
+            reply = resolve_whatsapp_approval(approval_id, "approve", language)
+            save_chat_session(
+                conversation_id,
+                {"dialogue": {"waha_approval_poll_id": "", "waha_approval_id": ""}},
+            )
+        elif choice.startswith("reject"):
+            reply = resolve_whatsapp_approval(approval_id, "reject", language)
+            save_chat_session(
+                conversation_id,
+                {"dialogue": {"waha_approval_poll_id": "", "waha_approval_id": ""}},
+            )
+        elif choice.startswith("review"):
+            run_id = approval_id.removeprefix("invoice-")
+            run = get_approval_run(run_id) or {}
+            invoice = (run.get("candidate") or {}).get("invoice_number") or run_id
+            reply = say(
+                language,
+                "approval_review_kept",
+                invoice=invoice,
+                run_id=run_id,
+            )
+        else:
+            reply = say(language, "approval_poll_unknown")
+
+    queued["processing_status"] = "replied"
+    update_whatsapp_message(message.message_id, "replied")
+    safe_send_whatsapp_text(message.sender_id, reply, message.message_id)
+
+
+def _remember_reminder_pending(conversation_id: str, result: dict) -> None:
     status = result.get("status")
     if status == "no_invoice":
         save_chat_session(
@@ -536,6 +865,42 @@ def _remember_reminder_pending(conversation_id: str, result: dict) -> None:
             )
             return
     save_chat_session(conversation_id, clear_pending(last_intent="payment_reminder"))
+
+
+def _remember_vendor_payment_pending(conversation_id: str, result: dict) -> None:
+    status = result.get("status")
+    if status == "confirm":
+        save_chat_session(
+            conversation_id,
+            with_pending(
+                "vendor_payment",
+                result.get("pending") or {},
+                last_intent="mark_paid",
+            ),
+        )
+        return
+    if status in {"pick_vendor", "pick_bill", "enter_details"}:
+        save_chat_session(
+            conversation_id,
+            with_pending(
+                "vendor_payment_flow",
+                result.get("slots") or {},
+                last_intent="mark_paid",
+            ),
+        )
+        return
+    if status == "no_invoice":
+        pending = result.get("pending") or {}
+        save_chat_session(
+            conversation_id,
+            with_pending(
+                "vendor_payment_invoice",
+                {"text": pending.get("text") or ""},
+                last_intent="mark_paid",
+            ),
+        )
+        return
+    save_chat_session(conversation_id, clear_pending(last_intent="mark_paid"))
 
 
 def _answer_pending_dialogue(
@@ -597,6 +962,82 @@ def _answer_pending_dialogue(
         save_chat_session(conversation_id, clear_pending(last_intent="send_reminder"))
         return reply
 
+    if pending_intent == "vendor_payment_flow":
+        result = advance_vendor_payment_flow(pending_slots, text, language)
+        status = result.get("status")
+        if status == "confirm":
+            save_chat_session(
+                conversation_id,
+                with_pending(
+                    "vendor_payment",
+                    result.get("pending") or {},
+                    last_intent="mark_paid",
+                ),
+            )
+        elif status in {"pick_vendor", "pick_bill", "enter_details"}:
+            save_chat_session(
+                conversation_id,
+                with_pending(
+                    "vendor_payment_flow",
+                    result.get("slots") or {},
+                    last_intent="mark_paid",
+                ),
+            )
+        else:
+            save_chat_session(conversation_id, clear_pending(last_intent="mark_paid"))
+        return result["reply"]
+
+    if pending_intent == "vendor_payment":
+        confirmed = parse_confirmation(text)
+        if confirmed is None:
+            save_chat_session(conversation_id, clear_pending(last_intent="mark_paid"))
+            return None
+        if not confirmed:
+            save_chat_session(conversation_id, clear_pending(last_intent="mark_paid"))
+            return say(language, "mark_paid_cancelled")
+        try:
+            payment = confirm_mark_paid(pending_slots)
+            invoice_number = str(pending_slots.get("invoice_number") or "")
+            row = (
+                get_posted_invoice_by_id(int(pending_slots["invoice_id"]))
+                if pending_slots.get("invoice_id") is not None
+                else None
+            )
+            balance = (
+                f"{max(Decimal(str(row['total_amount'])) - Decimal(str(row['amount_paid'])), Decimal(0)):.2f}"
+                if row
+                else "0.00"
+            )
+            if invoice_number:
+                reply = say(
+                    language,
+                    "mark_paid_recorded",
+                    amount=format_inr_text(payment.get("amount")),
+                    supplier=pending_slots.get("supplier_name") or payment.get("supplier_name"),
+                    invoice=invoice_number,
+                    mode=str(pending_slots.get("mode") or "bank").upper(),
+                    balance=format_inr_text(balance),
+                )
+            else:
+                reply = say(
+                    language,
+                    "mark_paid_recorded_on_account",
+                    amount=format_inr_text(payment.get("amount")),
+                    supplier=pending_slots.get("supplier_name") or payment.get("supplier_name"),
+                    mode=str(pending_slots.get("mode") or "bank").upper(),
+                )
+        except (VendorPaymentError, HTTPException, TypeError, ValueError) as error:
+            detail = getattr(error, "detail", str(error))
+            reply = say(language, "mark_paid_failed", detail=detail)
+        save_chat_session(conversation_id, clear_pending(last_intent="mark_paid"))
+        return reply
+
+    if pending_intent == "vendor_payment_invoice":
+        original = str(pending_slots.get("text") or "")
+        result = prepare_mark_paid(f"{original} {text}".strip(), language)
+        _remember_vendor_payment_pending(conversation_id, result)
+        return result["reply"]
+
     if pending_intent == "supplier_lookup":
         resolved = resolve_supplier_context(text)
         if resolved is not None:
@@ -642,8 +1083,38 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
     contact = get_whatsapp_contact(message.sender_id)
     session = get_whatsapp_onboarding(message.sender_id)
     conversation_id = f"whatsapp:{_phone_digits(message.sender_id)}"
+    contact_active = bool(contact and contact["status"] == "active")
+    onboarding_restart = normalized in {
+        "start",
+        "reset",
+        "restart",
+        "change business",
+    }
+    if session is not None or onboarding_restart or not contact_active:
+        onboarding_result = handle_onboarding_message(
+            message.sender_id,
+            conversation_id,
+            text,
+            language,
+            channel="whatsapp",
+        )
+        if onboarding_result is not None:
+            stage = onboarding_result["data"].get("stage")
+            queued["processing_status"] = (
+                "onboarded" if stage == "complete" else "onboarding"
+            )
+            update_whatsapp_message(
+                message.message_id, queued["processing_status"]
+            )
+            send_whatsapp_text(
+                message.sender_id,
+                onboarding_result["reply"],
+                message.message_id,
+            )
+            return
 
-    if contact and contact["status"] == "active":
+    if contact_active:
+        owner = is_whatsapp_owner(message.sender_id)
         pending = [
             approval
             for approval in get_pending_approval_runs()
@@ -704,7 +1175,9 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
             if approval is None and is_whatsapp_admin(message.sender_id)
             else None
         )
-        if approval is not None:
+        if approval is not None and not owner:
+            reply = say(language, "action_owner_only")
+        elif approval is not None:
             approval_id, decision = approval
             reply = resolve_whatsapp_approval(approval_id, decision, language)
         elif setup is not None:
@@ -728,16 +1201,38 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
             if is_whatsapp_admin(message.sender_id):
                 reply += say(language, "help_tally")
                 reply += say(language, "help_reports")
-        elif is_vendor_registration_request(normalized):
-            reply, _ = register_vendor_from_run(
-                (saved_session or {}).get("active_run_id"),
-                language,
+        elif is_tally_export_request(text):
+            reply = (
+                handle_live_tally_export(text, saved_session, language)
+                if owner
+                else say(language, "action_owner_only")
             )
+        elif is_zoho_push_request(text):
+            reply = (
+                handle_live_zoho_push(text, saved_session, language, message.sender_id)
+                if owner
+                else say(language, "action_owner_only")
+            )
+        elif is_vendor_registration_request(normalized):
+            if owner:
+                reply, _ = register_vendor_from_run(
+                    (saved_session or {}).get("active_run_id"),
+                    language,
+                )
+            else:
+                reply = say(language, "action_owner_only")
+        elif detect_chat_intent(normalized) is not None and not owner:
+            reply = say(language, "action_owner_only")
         elif (
             (intent := detect_chat_intent(normalized)) == "period_report"
-            and not is_whatsapp_admin(message.sender_id)
+            and not owner
         ):
             reply = say(language, "report_owner_only")
+        elif (
+            (intent := detect_chat_intent(normalized)) == "mark_paid"
+            and not owner
+        ):
+            reply = say(language, "payment_owner_only")
         elif (intent := detect_chat_intent(normalized)) is not None:
             chat_payload = {"message": text}
             supplier_context = resolve_supplier_context(text)
@@ -761,6 +1256,8 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                 reply, data = answer_chat_intent(intent, chat_payload, language)
                 if intent == "payment_reminder":
                     _remember_reminder_pending(conversation_id, data)
+                if intent == "mark_paid":
+                    _remember_vendor_payment_pending(conversation_id, data)
                 save_chat_session(
                     conversation_id,
                     {
@@ -771,6 +1268,8 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                         "language": language,
                     },
                 )
+        elif normalized in {"pending", "status", "my invoices", "review queue"} and not owner:
+            reply = say(language, "action_owner_only")
         elif normalized in {"pending", "status", "my invoices", "review queue"}:
             if not pending:
                 reply = say(language, "queue_clear")
@@ -785,9 +1284,6 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
                 if len(pending) > 5:
                     lines.append(say(language, "queue_more", count=len(pending) - 5))
                 reply = "\n".join(lines)
-        elif normalized in {"reset", "restart", "change business"}:
-            delete_whatsapp_onboarding(message.sender_id)
-            reply = say(language, "reset")
         else:
             reply = say(language, "fallback")
 
@@ -796,87 +1292,11 @@ def handle_whatsapp_text(message: InboundMessage, queued: dict) -> None:
         send_whatsapp_text(message.sender_id, reply, message.message_id)
         return
 
-    if session is None:
-        if normalized.startswith("join "):
-            reply = say(language, "sandbox_connected")
-            save_whatsapp_onboarding(message.sender_id, "awaiting_start")
-        elif normalized not in {"start", "hi", "hello", "hey", "namaste"}:
-            reply = say(language, "welcome_start")
-            save_whatsapp_onboarding(message.sender_id, "awaiting_start")
-        else:
-            reply = language_menu()
-            save_whatsapp_onboarding(message.sender_id, "awaiting_language")
-        queued["processing_status"] = "onboarding"
-        update_whatsapp_message(message.message_id, "onboarding")
-        send_whatsapp_text(message.sender_id, reply, message.message_id)
-        return
-
-    if session["state"] == "awaiting_start":
-        save_whatsapp_onboarding(message.sender_id, "awaiting_language")
-        queued["processing_status"] = "onboarding"
-        update_whatsapp_message(message.message_id, "onboarding")
-        send_whatsapp_text(message.sender_id, language_menu(), message.message_id)
-        return
-
-    if session["state"] == "awaiting_language":
-        choice = parse_language_option(text)
-        if choice is None:
-            reply = say(language, "invalid_language_choice") + "\n\n" + language_menu()
-            queued["processing_status"] = "onboarding"
-            update_whatsapp_message(message.message_id, "onboarding", error="Invalid language")
-            send_whatsapp_text(message.sender_id, reply, message.message_id)
-            return
-        save_whatsapp_onboarding(
-            message.sender_id, "awaiting_business_name", language=choice
-        )
-        save_chat_session(
-            f"whatsapp:{_phone_digits(message.sender_id)}", {"language": choice}
-        )
-        queued["processing_status"] = "onboarding"
-        update_whatsapp_message(message.message_id, "onboarding")
-        send_whatsapp_text(message.sender_id, say(choice, "ask_name"), message.message_id)
-        return
-
-    if session["state"] == "awaiting_business_name":
-        save_whatsapp_onboarding(message.sender_id, "awaiting_gstin", party_name=text)
-        onboarding_language = session.get("language") or "english"
-        queued["processing_status"] = "onboarding"
-        update_whatsapp_message(message.message_id, "onboarding")
-        send_whatsapp_text(
-            message.sender_id, say(onboarding_language, "ask_gstin"), message.message_id
-        )
-        return
-
-    onboarding_language = session.get("language") or "english"
-    gstin = re.sub(r"\s+", "", text).upper()
-    if not re.fullmatch(r"[0-9A-Z]{15}", gstin):
-        queued["processing_status"] = "onboarding"
-        update_whatsapp_message(message.message_id, "onboarding", error="Invalid GSTIN")
-        send_whatsapp_text(
-            message.sender_id,
-            say(onboarding_language, "invalid_gstin"),
-            message.message_id,
-        )
-        return
-
-    save_whatsapp_contact(
-        message.sender_id,
-        session["party_name"],
-        gstin,
-        language=onboarding_language,
-    )
-    register_party_from_chat(session["party_name"], gstin, onboarding_language)
-    safe_refresh_party_embedding(session["party_name"])
-    save_chat_session(
-        f"whatsapp:{_phone_digits(message.sender_id)}",
-        {"language": onboarding_language},
-    )
-    delete_whatsapp_onboarding(message.sender_id)
-    queued["processing_status"] = "onboarded"
-    update_whatsapp_message(message.message_id, "onboarded")
+    queued["processing_status"] = "onboarding"
+    update_whatsapp_message(message.message_id, "onboarding")
     send_whatsapp_text(
         message.sender_id,
-        say(onboarding_language, "onboarded", name=session["party_name"]),
+        say(language, "welcome_start"),
         message.message_id,
     )
 
@@ -886,6 +1306,17 @@ def build_invoice_update(result: dict, language: str = "english") -> str:
     invoice_number = candidate.get("invoice_number", "the invoice")
     total = candidate.get("total_amount", "the detected total")
     supplier = candidate.get("supplier_name", "the supplier")
+    demo_reason = next(
+        (
+            rule.get("reason")
+            for rule in result.get("rule_results", [])
+            if rule.get("rule_name") == "gstr_2b_presence"
+            and rule.get("status") == "pass"
+            and "Demo mode:" in str(rule.get("reason") or "")
+        ),
+        None,
+    )
+    demo_note = f"\n{demo_reason}" if demo_reason else ""
     if result.get("status") == "held":
         failed_rules = [
             rule
@@ -910,18 +1341,17 @@ def build_invoice_update(result: dict, language: str = "english") -> str:
                 f"एक जाँच समस्या मिली: {reason}\n"
                 "मैंने इसे समीक्षा सूची में जोड़ दिया है।"
             ),
-        )
-        return generate_invoice_reply(
-            {
-                "event": "invoice_validation_hold",
-                "invoice_number": invoice_number,
-                "supplier": supplier,
-                "total_amount": str(total),
-                "reason": reason,
-            },
-            language,
-            fallback,
-        )
+        ) + demo_note
+        facts = {
+            "event": "invoice_validation_hold",
+            "invoice_number": invoice_number,
+            "supplier": supplier,
+            "total_amount": str(total),
+            "reason": reason,
+        }
+        if demo_reason:
+            facts["demo_notice"] = demo_reason
+        return generate_invoice_reply(facts, language, fallback)
     fallback = localize(
         language,
         (
@@ -939,17 +1369,16 @@ def build_invoice_update(result: dict, language: str = "english") -> str:
             f"मुझे इनवॉइस {invoice_number} INR {total} मिला।\n"
             "मैंने इसे मंज़ूरी के लिए समीक्षा सूची में जोड़ दिया है।"
         ),
-    )
-    return generate_invoice_reply(
-        {
-            "event": "invoice_received",
-            "invoice_number": invoice_number,
-            "supplier": supplier,
-            "total_amount": str(total),
-        },
-        language,
-        fallback,
-    )
+    ) + demo_note
+    facts = {
+        "event": "invoice_received",
+        "invoice_number": invoice_number,
+        "supplier": supplier,
+        "total_amount": str(total),
+    }
+    if demo_reason:
+        facts["demo_notice"] = demo_reason
+    return generate_invoice_reply(facts, language, fallback)
 
 
 async def process_whatsapp_message(message: InboundMessage) -> None:
@@ -965,7 +1394,10 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
 
     if message.message_type == "text":
         try:
-            handle_whatsapp_text(message, queued)
+            if message.poll_id:
+                _handle_waha_poll_vote(message, queued)
+            else:
+                handle_whatsapp_text(message, queued)
         except (HTTPException, KeyError, IndexError, TypeError, OSError, RuntimeError, ValueError) as error:
             queued["processing_status"] = "failed"
             queued["processing_error"] = str(error)
@@ -1028,12 +1460,22 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
         )
         return
 
-    suffix = ".pdf" if message.message_type == "document" else ".jpg"
+    media_suffix = Path(message.filename or "").suffix.lower()
+    suffix = (
+        media_suffix
+        if media_suffix in ALLOWED_FILES
+        else (".pdf" if message.message_type == "document" else ".jpg")
+    )
     destination = Path("data/media/whatsapp") / f"{message.message_id}{suffix}"
     try:
         safe_send_whatsapp_text(
             message.sender_id,
             say(language, "media_received"),
+            message.message_id,
+        )
+        safe_send_whatsapp_text(
+            message.sender_id,
+            say(language, "media_reading_progress"),
             message.message_id,
         )
         if provider == "twilio":
@@ -1069,13 +1511,18 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
 
         class LocalUpload:
             filename = message.filename or (
-                media_path.name.removesuffix(".enc")
+                Path(media_path.name.removesuffix(".enc")).name
             )
-            content_type = "application/pdf" if message.message_type == "document" else "image/jpeg"
+            content_type = ALLOWED_FILES[suffix][1]
 
             async def read(self):
                 return read_media(media_path)
 
+        safe_send_whatsapp_text(
+            message.sender_id,
+            say(language, "media_checking_progress"),
+            message.message_id,
+        )
         result = await submit_invoice_for_approval(
             LocalUpload(),
             sender_id=message.sender_id,
@@ -1124,6 +1571,9 @@ async def process_whatsapp_message(message: InboundMessage) -> None:
 
 _local_env = settings.app_env.casefold() in {"local", "development", "test"}
 _docs_enabled = settings.api_docs_enabled or _local_env
+_allowed_hosts = [host.strip() for host in settings.trusted_hosts.split(",") if host.strip()]
+if _local_env and "testserver" not in _allowed_hosts:
+    _allowed_hosts.append("testserver")
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
@@ -1134,7 +1584,7 @@ app = FastAPI(
 )
 app.add_middleware(
     TrustedHostMiddleware,
-    allowed_hosts=[host.strip() for host in settings.trusted_hosts.split(",") if host.strip()],
+    allowed_hosts=_allowed_hosts,
 )
 
 
@@ -1154,7 +1604,7 @@ async def require_api_key_in_production(request: Request, call_next):
     if settings.app_env.casefold() in {"local", "development", "test"}:
         return await call_next(request)
 
-    if request.url.path.startswith("/webhook/"):
+    if request.url.path.startswith("/webhook/") or request.url.path == "/zoho/oauth/callback":
         return await call_next(request)
 
     if request.url.path in {"/", "/health", "/docs", "/openapi.json", "/redoc"}:
@@ -1179,9 +1629,12 @@ def verify_whatsapp_webhook(
     hub_verify_token: str | None = Query(default=None, alias="hub.verify_token"),
     hub_challenge: str | None = Query(default=None, alias="hub.challenge"),
 ) -> str:
+    configured_token = settings.whatsapp_verify_token
     if (
         hub_mode != "subscribe"
-        or hub_verify_token != settings.whatsapp_verify_token
+        or not configured_token
+        or hub_verify_token is None
+        or not secrets.compare_digest(hub_verify_token, configured_token)
         or hub_challenge is None
     ):
         raise HTTPException(status_code=403, detail="Webhook verification failed")
@@ -1216,6 +1669,10 @@ async def receive_whatsapp_webhook(
         message = parse_meta_message(payload)
     except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+    if not is_whatsapp_sender_allowed(message.sender_id):
+        logger.info("Ignoring WhatsApp message from non-allowlisted sender: %s", message.sender_id)
+        return {"status": "ignored_sender"}
 
     if message.message_id in SEEN_WHATSAPP_MESSAGE_IDS:
         return {
@@ -1258,6 +1715,10 @@ async def receive_twilio_whatsapp_webhook(
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
+    if not is_whatsapp_sender_allowed(message.sender_id):
+        logger.info("Ignoring WhatsApp message from non-allowlisted sender: %s", message.sender_id)
+        return {"status": "ignored_sender"}
+
     if message.message_id in SEEN_WHATSAPP_MESSAGE_IDS:
         return {"status": "duplicate", "message_id": message.message_id}
 
@@ -1296,6 +1757,10 @@ async def receive_evolution_webhook(
     if message is None:
         return {"status": "ignored"}
 
+    if not is_whatsapp_sender_allowed(message.sender_id):
+        logger.info("Ignoring WhatsApp message from non-allowlisted sender: %s", message.sender_id)
+        return {"status": "ignored_sender"}
+
     if message.message_id in SEEN_WHATSAPP_MESSAGE_IDS:
         return {"status": "duplicate", "message_id": message.message_id}
 
@@ -1328,14 +1793,18 @@ async def receive_waha_webhook(
     if not verify_waha_secret(secret, settings.waha_webhook_secret):
         raise HTTPException(status_code=401, detail="Invalid WAHA webhook secret")
 
-    try:
-        payload = await request.json()
-    except (json.JSONDecodeError, ValueError) as error:
-        raise HTTPException(status_code=400, detail=str(error)) from error
+    media = await request.json()
+    source_session = str(media.get("session") or "").strip()
+    if source_session and source_session != settings.waha_session:
+        return {"status": "ignored"}
 
-    message = parse_waha_event(payload)
+    message = parse_waha_event(media)
     if message is None:
         return {"status": "ignored"}
+
+    if not is_whatsapp_sender_allowed(message.sender_id):
+        logger.info("Ignoring WhatsApp message from non-allowlisted sender: %s", message.sender_id)
+        return {"status": "ignored_sender"}
 
     if message.message_id in SEEN_WHATSAPP_MESSAGE_IDS:
         return {"status": "duplicate", "message_id": message.message_id}
@@ -1358,11 +1827,13 @@ async def receive_waha_webhook(
 
 @app.get("/dev/whatsapp/inbox")
 def list_dev_whatsapp_inbox() -> dict:
+    require_demo_endpoints()
     return {"messages": get_whatsapp_messages()}
 
 
 @app.get("/dev/whatsapp/contacts")
 def list_dev_whatsapp_contacts() -> dict:
+    require_demo_endpoints()
     return {"contacts": get_whatsapp_contacts()}
 
 
@@ -1391,99 +1862,34 @@ def simulate_dashboard_chat(payload: dict) -> dict:
     )
     chat_payload = dict(payload)
 
-    # Keep the dashboard's Vendor Simulator consistent with the live WhatsApp
-    # onboarding flow. Previously START fell through to the generic greeting.
+    # Use the same onboarding state machine as live WhatsApp so START,
+    # bookkeeping choice, Tally setup, and Zoho setup stay in sync.
+    onboarding_restart = normalized in {
+        "start",
+        "reset",
+        "restart",
+        "change business",
+    }
     try:
-        onboarding = get_whatsapp_onboarding(conversation_id)
-    except Exception:  # simulator chat should remain usable while DB is offline
-        onboarding = None
-    if normalized == "start":
-        save_whatsapp_onboarding(conversation_id, "awaiting_language")
-        return {
-            "user_message": text,
-            "reply": language_menu(),
-            "language": language,
-            "intent": "onboarding",
-            "data": {"stage": "awaiting_language"},
-        }
-    if onboarding and onboarding["state"] == "awaiting_start":
-        save_whatsapp_onboarding(conversation_id, "awaiting_language")
-        return {
-            "user_message": text,
-            "reply": language_menu(),
-            "language": language,
-            "intent": "onboarding",
-            "data": {"stage": "awaiting_language"},
-        }
-    if onboarding and onboarding["state"] == "awaiting_language":
-        choice = parse_language_option(text)
-        if choice is None:
-            return {
-                "user_message": text,
-                "reply": say(language, "invalid_language_choice") + "\n\n" + language_menu(),
-                "language": language,
-                "intent": "onboarding",
-                "data": {"stage": "awaiting_language"},
-            }
-        save_whatsapp_onboarding(
-            conversation_id, "awaiting_business_name", language=choice
-        )
-        save_chat_session(conversation_id, {"language": choice})
-        return {
-            "user_message": text,
-            "reply": say(choice, "ask_name"),
-            "language": choice,
-            "intent": "onboarding",
-            "data": {"stage": "awaiting_business_name", "language": choice},
-        }
-    if onboarding and onboarding["state"] == "awaiting_business_name":
-        save_whatsapp_onboarding(conversation_id, "awaiting_gstin", party_name=text)
-        onboarding_language = (
-            onboarding.get("language")
-            or (session or {}).get("language")
-            or "english"
-        )
-        return {
-            "user_message": text,
-            "reply": say(onboarding_language, "ask_gstin"),
-            "language": onboarding_language,
-            "intent": "onboarding",
-            "data": {"stage": "awaiting_gstin", "party_name": text},
-        }
-    if onboarding and onboarding["state"] == "awaiting_gstin":
-        onboarding_language = (
-            onboarding.get("language")
-            or (session or {}).get("language")
-            or "english"
-        )
-        gstin = re.sub(r"\s+", "", text).upper()
-        if not re.fullmatch(r"[0-9A-Z]{15}", gstin):
-            return {
-                "user_message": text,
-                "reply": say(onboarding_language, "invalid_gstin"),
-                "language": onboarding_language,
-                "intent": "onboarding",
-                "data": {"stage": "awaiting_gstin", "party_name": onboarding.get("party_name")},
-            }
-        party_name = onboarding.get("party_name") or "Vendor"
-        register_party_from_chat(party_name, gstin, onboarding_language)
-        safe_refresh_party_embedding(party_name)
-        delete_whatsapp_onboarding(conversation_id)
-        save_chat_session(
+        onboarding_session = get_whatsapp_onboarding(conversation_id)
+    except psycopg.Error:
+        onboarding_session = None
+    if onboarding_session is not None or onboarding_restart:
+        onboarding_result = handle_onboarding_message(
             conversation_id,
-            {
-                "active_supplier_name": party_name,
-                "active_supplier_gstin": gstin,
-                "language": onboarding_language,
-            },
+            conversation_id,
+            text,
+            language,
+            channel="simulator",
         )
-        return {
-            "user_message": text,
-            "reply": say(onboarding_language, "onboarded", name=party_name),
-            "language": onboarding_language,
-            "intent": "onboarding",
-            "data": {"stage": "complete", "party_name": party_name, "gstin": gstin},
-        }
+        if onboarding_result is not None:
+            return {
+                "user_message": text,
+                "reply": onboarding_result["reply"],
+                "language": onboarding_result["language"],
+                "intent": "onboarding",
+                "data": onboarding_result["data"],
+            }
     pending_intent, _ = pending_from_session(session)
     pending_reply = _answer_pending_dialogue(conversation_id, session, text, language)
     if pending_reply is not None:
@@ -1563,6 +1969,8 @@ def simulate_dashboard_chat(payload: dict) -> dict:
         reply, data = answer_chat_intent(intent, chat_payload, language)
         if intent == "payment_reminder":
             _remember_reminder_pending(conversation_id, data)
+        if intent == "mark_paid":
+            _remember_vendor_payment_pending(conversation_id, data)
         remember_session()
         return {
             "user_message": text,
@@ -1617,6 +2025,19 @@ def simulate_dashboard_chat(payload: dict) -> dict:
 
 def answer_chat_intent(intent: str, payload: dict, language: str) -> tuple[str, dict]:
     """Answer simulator questions from database rows instead of model output."""
+    if intent == "mark_paid":
+        message = str(payload.get("message", ""))
+        fallback_invoice = (
+            None if is_guided_payment_request(message) else payload.get("invoice_number")
+        )
+        result = prepare_mark_paid(
+            message,
+            language,
+            fallback_invoice,
+        )
+        if result.get("status") == "no_invoice":
+            result = start_vendor_payment_flow(message, language)
+        return result["reply"], result
     if intent == "period_report":
         period = parse_report_period(str(payload.get("message", ""))) or "monthly"
         return answer_period_report(period, language)
@@ -1767,10 +2188,11 @@ def resolve_supplier_context(text: str) -> dict | None:
 
 @app.post("/dev/chat/simulate/upload")
 async def simulate_dashboard_upload(
-    file: UploadFile = File(...),
+    file: UploadFile = File(...),  # noqa: B008
     conversation_id: str = Query(default="default"),
 ) -> dict:
     """Process a demo attachment through the real invoice or voice pipeline."""
+    require_demo_endpoints()
     filename = file.filename or "attachment"
     suffix = Path(filename).suffix.lower()
     if suffix in {".ogg", ".opus", ".wav", ".mp3", ".m4a"}:
@@ -1851,6 +2273,7 @@ def send_dev_whatsapp_test(payload: dict) -> dict:
 
 @app.post("/dev/whatsapp/contacts")
 def register_dev_whatsapp_contact(payload: dict) -> dict:
+    require_demo_endpoints()
     phone_number = str(payload.get("phone_number", "")).strip()
     if not phone_number.isdigit():
         raise HTTPException(status_code=400, detail="phone_number must contain digits only")
@@ -1861,6 +2284,7 @@ def register_dev_whatsapp_contact(payload: dict) -> dict:
 
 @app.post("/dev/whatsapp/process")
 async def process_dev_whatsapp_message(payload: dict) -> dict:
+    require_demo_endpoints()
     message_id = payload.get("message_id")
     queued = next(
         (item for item in WHATSAPP_INBOUND_QUEUE if item["message_id"] == message_id),
@@ -1873,7 +2297,17 @@ async def process_dev_whatsapp_message(payload: dict) -> dict:
     if not media_path:
         raise HTTPException(status_code=400, detail="storage_path is required")
 
-    path = Path(media_path)
+    media_root = Path("data/media").resolve()
+    path = (
+        Path(media_path).resolve()
+        if Path(media_path).is_absolute()
+        else (Path.cwd() / media_path).resolve()
+    )
+    if not path.is_relative_to(media_root):
+        raise HTTPException(
+            status_code=400,
+            detail="storage_path must be inside data/media",
+        )
     if not path.is_file():
         raise HTTPException(status_code=400, detail=f"Media file not found: {path}")
 
@@ -1922,6 +2356,7 @@ async def process_dev_whatsapp_message(payload: dict) -> dict:
 
 @app.post("/dev/whatsapp/approval-reply")
 def process_dev_whatsapp_approval_reply(payload: dict) -> dict:
+    require_demo_endpoints()
     try:
         approval_id, decision = parse_approval_reply(payload)
     except ValueError as error:
@@ -1973,6 +2408,7 @@ def health() -> dict[str, str]:
 
 @app.post("/runs/fake-invoice")
 def create_fake_invoice_run() -> dict:
+    require_demo_endpoints()
     run_id = str(uuid4())
     fake_input = NormalizedInput(
         source_type="pdf",
@@ -2008,10 +2444,13 @@ def approve_fake_invoice(run_id: str, override: bool = Query(default=False)) -> 
             detail=f"Run is already {approval_run['status']}",
         )
 
-    if approval_run["status"] == "held" and not override:
+    if approval_run["status"] == "held":
         raise HTTPException(
             status_code=409,
-            detail="This invoice is held by validation rules. Use an explicit override to approve it.",
+            detail=(
+                "This invoice is held by validation rules. Use "
+                f"POST /runs/{run_id}/override with a reason, then approve it."
+            ),
         )
 
     stored_hash = approval_run.get("candidate_hash")
@@ -2030,11 +2469,6 @@ def approve_fake_invoice(run_id: str, override: bool = Query(default=False)) -> 
 
     try:
         config = {"configurable": {"thread_id": run_id}}
-        if approval_run["status"] == "held":
-            app.state.invoice_graph.invoke(
-                {"run_id": run_id, "candidate": approval_run["candidate"]},
-                config,
-            )
         result = app.state.invoice_graph.invoke(
             Command(
                 update={
@@ -2370,7 +2804,12 @@ def process_invoice_upload(
         retrieve=safe_hsn_vector_search,
     )
     gstin_result = validate_gstin_format(candidate)
-    gstr_2b_result = validate_mock_gstr_2b(candidate)
+    demo_allowed = demo_new_suppliers_allowed()
+    gstr_2b_result = validate_mock_gstr_2b(
+        candidate,
+        demo_allow_new_suppliers=demo_allowed,
+    )
+    demo_supplier_bypass = demo_new_supplier_bypass(candidate, demo_allowed)
     blocked_category_result = validate_blocked_categories(
         candidate,
         classifier=classify_blocked_itc if enrichments_enabled() else None,
@@ -2379,12 +2818,31 @@ def process_invoice_upload(
         candidate,
         [ExistingInvoice(**invoice) for invoice in get_existing_invoice_keys()],
     )
+    run_id = str(uuid4())
     party_match = match_party(
         party_name=candidate.supplier_name,
         known_parties=get_party_names(),
         similarity=sie_similarity,
         retrieve=safe_party_vector_search,
     )
+    demo_supplier_onboarded = False
+    if demo_supplier_bypass and party_match.status == "not_found":
+        demo_gstin = str(candidate.supplier_gstin or "").strip().upper()
+        register_party_from_chat(
+            candidate.supplier_name,
+            demo_gstin,
+            "english",
+            run_id,
+            demo_only=True,
+            source="invoice_upload",
+        )
+        demo_supplier_onboarded = True
+        party_match = PartyMatchResult(
+            status="matched",
+            matched_party=candidate.supplier_name,
+            candidates=party_match.candidates,
+            reason="Demo mode: new supplier onboarded to vendor records.",
+        )
 
     all_rules_pass = (
         totals_result.status == "pass"
@@ -2404,8 +2862,6 @@ def process_invoice_upload(
         if all_rules_pass
         else "held"
     )
-
-    run_id = str(uuid4())
 
     rule_results = [
         totals_result.model_dump(mode="json"),
@@ -2427,6 +2883,21 @@ def process_invoice_upload(
         rule_results=rule_results,
         sender_id=sender_id,
     )
+    if demo_supplier_bypass:
+        insert_audit_event(
+            run_id,
+            "demo_supplier_bypass",
+            {
+                "demo_only": True,
+                "rule": "gstr_2b_presence",
+                "flag": "DEMO_ALLOW_NEW_SUPPLIERS",
+                "supplier_name": candidate.supplier_name,
+                "supplier_gstin": str(candidate.supplier_gstin or "").strip().upper(),
+                "reason": gstr_2b_result.reason,
+                "supplier_onboarded": demo_supplier_onboarded,
+                "source": "invoice_upload",
+            },
+        )
 
     if run_status == "needs_approval":
         app.state.invoice_graph.invoke(
@@ -2450,7 +2921,36 @@ def process_invoice_upload(
         except WhatsAppOutboundError:
             prompt = None
         if prompt:
-            safe_send_whatsapp_text(sender_id, prompt)
+            if _waha_demo_polls_enabled():
+                try:
+                    poll = send_waha_poll(
+                        settings.waha_base_url,
+                        settings.waha_api_key,
+                        settings.waha_session,
+                        sender_id,
+                        f"{candidate.invoice_number} — choose an action",
+                        ["Approve invoice", "Reject invoice", "Review invoice"],
+                    )
+                    poll_id = poll.get("id")
+                    if isinstance(poll_id, dict):
+                        poll_id = poll_id.get("_serialized") or poll_id.get("id")
+                    if poll_id:
+                        save_chat_session(
+                            f"whatsapp:{_phone_digits(sender_id)}",
+                            {
+                                "dialogue": {
+                                    "waha_approval_poll_id": str(poll_id),
+                                    "waha_approval_id": f"invoice-{run_id}",
+                                }
+                            },
+                        )
+                    else:
+                        safe_send_whatsapp_text(sender_id, prompt)
+                except WhatsAppOutboundError:
+                    logger.warning("WAHA poll failed; falling back to text approval", exc_info=True)
+                    safe_send_whatsapp_text(sender_id, prompt)
+            else:
+                safe_send_whatsapp_text(sender_id, prompt)
 
     return {
         "run_id": run_id,
@@ -2460,6 +2960,8 @@ def process_invoice_upload(
         "party_match": party_match.model_dump(mode="json"),
         "input": normalized_input.model_dump(mode="json"),
         "candidate": candidate.model_dump(mode="json"),
+        "demo_supplier_bypass": demo_supplier_bypass,
+        "demo_notice": gstr_2b_result.reason if demo_supplier_bypass else None,
         "next_action": f"/runs/{run_id}/approve",
     }
 
@@ -2724,6 +3226,123 @@ def list_recorded_payments(limit: int = Query(default=200, ge=1, le=500)) -> dic
     return {"payments": list_payments(limit=limit)}
 
 
+@app.get("/payables")
+def get_payables(as_of: str | None = Query(default=None)) -> dict:
+    try:
+        day = _export_date(as_of)
+    except HTTPException:
+        raise HTTPException(status_code=400, detail="as_of must be YYYY-MM-DD")
+    return generate_payables_report(day)
+
+
+@app.get("/vendor-payments")
+def list_vendor_payment_records(limit: int = Query(default=200, ge=1, le=500)) -> dict:
+    return {"payments": list_vendor_payments(limit=limit)}
+
+
+@app.post("/vendor-payments")
+def create_vendor_payment_record_route(payload: dict | None = None) -> dict:
+    payload = payload or {}
+    invoice_id = payload.get("invoice_id")
+    if invoice_id not in (None, ""):
+        try:
+            invoice_id = int(invoice_id)
+        except (TypeError, ValueError) as error:
+            raise HTTPException(status_code=400, detail="invoice_id must be a number") from error
+    try:
+        payment = record_vendor_payment(
+            supplier_name=payload.get("supplier_name"),
+            amount=payload.get("amount"),
+            payment_date=payload.get("payment_date"),
+            mode=payload.get("mode") or "bank",
+            reference=payload.get("reference"),
+            narration=payload.get("narration") or "",
+            invoice_id=invoice_id,
+            invoice_number=payload.get("invoice_number"),
+            allocations=payload.get("allocations"),
+            source="dashboard",
+        )
+    except VendorPaymentError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    return {"payment": payment, "payables": generate_payables_report()}
+
+
+@app.put("/payables/credit-terms")
+def update_vendor_credit_term(payload: dict) -> dict:
+    supplier_name = str(payload.get("supplier_name") or "").strip()
+    if not supplier_name:
+        raise HTTPException(status_code=400, detail="supplier_name is required")
+    try:
+        credit_days = int(payload.get("credit_days"))
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail="credit_days must be a number") from error
+    if credit_days < 0 or credit_days > 365:
+        raise HTTPException(status_code=400, detail="credit_days must be between 0 and 365")
+    term = save_vendor_credit_term(
+        tally_supplier_key(supplier_name), supplier_name, credit_days
+    )
+    return {"credit_term": term, "credit_terms": generate_payables_report()["credit_terms"]}
+
+
+@app.put("/payables/invoices/{invoice_id}/due-date")
+def update_invoice_due_date(invoice_id: int, payload: dict) -> dict:
+    due_date = payload.get("due_date")
+    try:
+        parsed = date.fromisoformat(due_date) if due_date else None
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail="due_date must be YYYY-MM-DD") from error
+    invoice = set_invoice_due_date(invoice_id, parsed)
+    if invoice is None:
+        raise HTTPException(status_code=404, detail="Posted invoice not found")
+    return {"invoice": invoice}
+
+
+@app.get("/vendor-payments/{vendor_payment_id}/tally-export")
+def preview_vendor_payment_tally_export(
+    vendor_payment_id: int, export_format: str = Query(default="xml", alias="format")
+) -> dict:
+    try:
+        return preview_tally_vendor_payment(
+            vendor_payment_id, _export_format(export_format)
+        )
+    except TallyVendorPaymentNotFound as error:
+        raise HTTPException(
+            status_code=404, detail=f"Unknown vendor payment: {vendor_payment_id}"
+        ) from error
+
+
+@app.post("/vendor-payments/{vendor_payment_id}/tally-export")
+def create_vendor_payment_tally_export(
+    vendor_payment_id: int, payload: dict | None = None
+) -> dict:
+    payload = payload or {}
+    export_format = _export_format(payload.get("format", "xml"))
+    try:
+        return export_tally_vendor_payment(
+            vendor_payment_id, export_format, force=bool(payload.get("force"))
+        )
+    except TallyVendorPaymentNotFound as error:
+        raise HTTPException(
+            status_code=404, detail=f"Unknown vendor payment: {vendor_payment_id}"
+        ) from error
+    except TallyExportAlreadyExists as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "This vendor payment was already exported to TallyPrime. Pass force to export again.",
+                "exports": error.exports,
+            },
+        ) from error
+    except TallyExportBlocked as error:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "This vendor payment cannot be exported to TallyPrime yet.",
+                **error.eligibility.as_dict(),
+            },
+        ) from error
+
+
 @app.get("/reports/summary")
 def get_vendor_report(
     period: str = Query(default="monthly"),
@@ -2792,6 +3411,99 @@ def _export_date(value) -> date | None:
         raise HTTPException(
             status_code=400, detail="since/until must be YYYY-MM-DD"
         ) from error
+
+
+def _zoho_http_error(error: ZohoError) -> HTTPException:
+    if isinstance(error, ZohoRunNotFound):
+        return HTTPException(status_code=404, detail=str(error))
+    if isinstance(error, ZohoAlreadyPushed):
+        return HTTPException(
+            status_code=409,
+            detail={"message": str(error), "push": error.push},
+        )
+    if isinstance(error, ZohoBlocked):
+        return HTTPException(
+            status_code=409,
+            detail={
+                "message": "This invoice cannot be pushed to Zoho Books yet.",
+                "blockers": error.blockers,
+                "warnings": error.warnings,
+            },
+        )
+    if isinstance(error, ZohoAuthError):
+        return HTTPException(
+            status_code=409,
+            detail={"message": str(error), "reconnect_required": True},
+        )
+    if isinstance(error, (ZohoNotConnected, ZohoEncryptionRequired, ZohoNotConfigured)):
+        return HTTPException(status_code=409, detail=str(error))
+    if isinstance(error, (ZohoRateLimitError, ZohoAPIError, ZohoConnectionError)):
+        return HTTPException(status_code=502, detail=str(error))
+    if isinstance(error, (ZohoValidationError, ZohoConfigError)):
+        return HTTPException(status_code=400, detail=str(error))
+    return HTTPException(status_code=400, detail=str(error))
+
+
+@app.get("/zoho/status")
+def zoho_status() -> dict:
+    return get_zoho_status()
+
+
+@app.get("/zoho/oauth/start")
+def zoho_oauth_start() -> dict:
+    try:
+        return start_zoho_oauth()
+    except ZohoError as error:
+        raise _zoho_http_error(error) from error
+
+
+@app.get("/zoho/oauth/callback")
+def zoho_oauth_callback(
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> RedirectResponse:
+    return RedirectResponse(
+        url=complete_zoho_oauth(code, state, error),
+        status_code=302,
+    )
+
+
+@app.post("/zoho/disconnect")
+def zoho_disconnect() -> dict:
+    return {"status": disconnect_zoho("dashboard_operator")}
+
+
+@app.get("/zoho/masters")
+def zoho_masters() -> dict:
+    try:
+        return get_zoho_masters()
+    except ZohoError as error:
+        raise _zoho_http_error(error) from error
+
+
+@app.put("/zoho/settings")
+def update_zoho_mapping(payload: dict) -> dict:
+    try:
+        return save_zoho_mapping(payload, "dashboard_operator")
+    except ZohoError as error:
+        raise _zoho_http_error(error) from error
+
+
+@app.get("/runs/{run_id}/zoho-bill")
+def preview_zoho_bill_route(run_id: str) -> dict:
+    try:
+        return preview_zoho_bill(run_id)
+    except ZohoError as error:
+        raise _zoho_http_error(error) from error
+
+
+@app.post("/runs/{run_id}/zoho-bill")
+def push_zoho_bill_route(run_id: str) -> dict:
+    try:
+        return push_zoho_bill(run_id, "dashboard_operator")
+    except ZohoError as error:
+        raise _zoho_http_error(error) from error
 
 
 @app.get("/tally/settings")

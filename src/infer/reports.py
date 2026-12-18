@@ -424,7 +424,7 @@ def generate_vendor_report(period: str, as_of: date | None = None) -> dict:
     day = as_of or report_today()
     window = period_window(period, day)
     company_gstin = (get_tally_settings() or {}).get("company_gstin")
-    return build_vendor_report(
+    report = build_vendor_report(
         window,
         list_posted_invoices_between(window.start, window.end),
         list_payments_between(window.start, window.end),
@@ -433,6 +433,10 @@ def generate_vendor_report(period: str, as_of: date | None = None) -> dict:
         company_gstin,
         as_of=day,
     )
+    from infer.payables import generate_payables_report
+
+    report["payables"] = generate_payables_report(as_of=day)
+    return report
 
 
 def _format_inr(value) -> str:
