@@ -268,6 +268,31 @@ cd frontend; npm run lint; npm run build                            # types and 
 
 The tests replace SIE and Zoho with fake clients, so they run offline. They cover upload checks, extraction parsing, every validation rule, OCR evidence, HSN search and rerank, vendor and payment matching, reminders and translation checks, guardrail parsing, PII redaction, encryption/DLP, audit-chain and export integrity, vendor reports, TallyPrime vouchers/batches, Zoho Books OAuth/mapping/bill push, WhatsApp onboarding including Tally/Zoho setup, and the approval routes.
 
+## Evaluation
+
+Real customer invoices were not available, so extraction accuracy is measured on the synthetic [`Divya52/indian-gst-invoices`](https://huggingface.co/datasets/Divya52/indian-gst-invoices) dataset (2,000 synthetic Indian GST invoices with exact ground-truth JSON, CC BY 4.0). The harness is documented in [`evals/README.md`](evals/README.md) and run with [`scripts/eval_dataset.py`](scripts/eval_dataset.py):
+
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe scripts\eval_dataset.py fetch --split test --limit 20
+.\.venv\Scripts\python.exe scripts\eval_dataset.py eval --report evals\report.json
+```
+
+Measured on the fixed `test` split, deterministic 20-invoice sample (7 clean, 7 photo, 6 scan; `Qwen/Qwen3.8-27B-FP8`; full report in [`evals/report.json`](evals/report.json)):
+
+| Metric | Result |
+|---|---|
+| Extraction completed | 19/20 (95%); one clean thermal invoice failed validation (`quantity = "4 REAM"`) |
+| Header all-correct (every scored header field) | 63.2% (12/19) |
+| Header field accuracy | `invoice_number`, `supplier_name` (fuzzy 100%), `invoice_date`, `place_of_supply`, `reverse_charge`, `currency`, `subtotal`, `total_amount`: 100% (19/19); `supplier_gstin`: 73.7% (14/19); `tax_amount`: 78.9% (15/19) |
+| Line items | 78/78 matched, precision 1.000, recall 1.000, F1 1.000, exact count 100%; description, quantity, tax rate, HSN exact 100%; unit price 98.7% (77/78) |
+| Confidence calibration | mean predicted 0.982 vs header accuracy 0.632, ECE 0.350 (overconfident); confidence rule pass 100% |
+| Totals rule pass rate | 5.3% (1/19), because 94.7% of dataset invoices carry a printed `round_off` (mean ₹0.23) and LedgerFlow has no round-off field; the extracted subtotal, tax, and total amounts themselves matched exactly when read |
+
+The inaccurate header values were single-character OCR near-misses (GSTIN `O`/`0`, transposed or dropped characters, an inserted space; tax amounts off by one digit or one dropped digit).
+
+Limitations: the dataset is synthetic (25 products, 4 layouts) and the sample is small (20 invoices), so these numbers are directional and not production accuracy. Buyer name/GSTIN, supplier state code, supply type, and the CGST/SGST/IGST split are not in `InvoiceCandidate` and are not scored; HSN top-3 is not computed because extraction returns one HSN code per item. The sample is deterministic on the dataset's fixed test split.
+
 ## Key API routes
 
 | Route | Purpose |
@@ -311,10 +336,12 @@ src/infer/payables.py Vendor payments, due dates, allocations, and aged payables
 src/infer/zoho/       Zoho Books OAuth, mapping, bill builder, and idempotent push
 src/infer/onboarding.py WhatsApp/simulator onboarding and bookkeeping setup flow
 src/infer/graph/      LangGraph approval workflow
+src/infer/evals/      Dataset adapter, scoring metrics, and evaluation runner
 src/infer/api.py      FastAPI routes
 db/migrations/        PostgreSQL schema
+evals/                Evaluation docs and generated report
 frontend/             Next.js dashboard, payables, reports, and WhatsApp Simulator
-scripts/              Demo data, SIE warm-up, privacy maintenance, audit verification
+scripts/              Demo data, SIE warm-up, dataset evaluation, privacy maintenance, audit verification
 tests/                pytest suite
 ```
 

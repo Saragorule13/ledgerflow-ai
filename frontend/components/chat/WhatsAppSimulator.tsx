@@ -47,8 +47,12 @@ function previewOf(message: ChatMessage | undefined): string {
       return "Approval needed";
     case "payment":
       return message.title;
-    case "reminder":
-      return "Reminder waiting for approval";
+    case "reminder": {
+      const status = message.status ?? "needs_approval";
+      if (status === "sent" || status === "approved") return "Reminder sent";
+      if (status === "needs_approval") return "Reminder waiting for approval";
+      return "Reminder decision recorded";
+    }
     case "error":
       return "⚠️ " + message.text;
     case "progress":
@@ -64,16 +68,78 @@ function previewOf(message: ChatMessage | undefined): string {
 function threadStatus(messages: ChatMessage[], runStatus: (runId: string | null) => string | null): Conversation["status"] {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
-    if (message.kind === "reminder") return { label: "Reminder pending", tone: "warning" };
-    if (message.kind === "payment") return { label: "Payment matched", tone: "success" };
+    if (message.kind === "reminder") {
+      const status = message.status ?? "needs_approval";
+      if (status === "sent" || status === "approved") return { label: "Reminder sent", tone: "success" };
+      if (status === "delivery_failed") return { label: "Reminder failed", tone: "danger" };
+      if (status === "needs_approval") return { label: "Reminder pending", tone: "warning" };
+      return { label: "Reminder cancelled", tone: "neutral" };
+    }
+    if (message.kind === "payment") {
+      if (message.rows.length === 0) return { label: message.title, tone: "info" };
+      const open = message.rows.filter((row) => row.status === "unmatched" || row.status === "needs_clarification").length;
+      if (open === message.rows.length) return { label: "Needs matching", tone: "warning" };
+      if (open > 0) return { label: `${message.rows.length - open} matched · ${open} open`, tone: "warning" };
+      return { label: "Payments matched", tone: "success" };
+    }
     if (message.kind === "approval") {
       const status = runStatus(message.invoice.runId) ?? message.invoice.status;
-      return status === "posted" ? { label: "Posted", tone: "success" } : { label: "Needs approval", tone: "warning" };
+      if (status === "posted") return { label: "Posted", tone: "success" };
+      if (status === "rejected") return { label: "Rejected", tone: "danger" };
+      if (status === "archived") return { label: "Archived", tone: "neutral" };
+      if (status === "held") return { label: "Held for review", tone: "warning" };
+      return { label: "Needs approval", tone: "warning" };
     }
     if (message.kind === "attachment") return { label: "Invoice received", tone: "info" };
     if (message.kind === "error") return { label: "Failed", tone: "danger" };
   }
   return null;
+}
+
+function searchTextOf(message: ChatMessage): string {
+  switch (message.kind) {
+    case "text":
+      return message.text;
+    case "attachment":
+      return `${message.name} ${message.caption ?? ""}`;
+    case "progress":
+      return message.stages.join(" ");
+    case "invoice":
+      return `${message.invoice.supplier} ${message.invoice.invoiceNumber} ${message.invoice.total ?? ""} ${message.invoice.status}`;
+    case "approval":
+      return `${message.reply} ${message.invoice.supplier} ${message.invoice.invoiceNumber} ${message.failures.map((failure) => `${failure.rule} ${failure.reason}`).join(" ")}`;
+    case "payment":
+      return `${message.title} ${message.balance?.invoiceNumber ?? ""} ${message.rows.map((row) => `${row.payer} ${row.utr} ${row.invoiceNumber ?? ""} ${row.status} ${row.reason}`).join(" ")}`;
+    case "reminder":
+      return `${message.payer} ${message.invoiceNumber ?? ""} ${message.amountDue ?? ""} ${message.message ?? ""}`;
+    case "error":
+      return message.text;
+    case "document":
+      return `${message.fileName} ${message.invoiceNumber ?? ""}`;
+    case "divider":
+      return message.text;
+  }
+}
+
+function inboxTextOf(message: InboxMessage): string {
+  return `${message.text ?? ""} ${message.response_text ?? ""} ${message.filename ?? ""}`;
+}
+
+const UNREGISTERED_BUSINESS_NAMES = [
+  "Kaveri Traders",
+  "Sunrise Enterprises",
+  "Metro Supplies",
+  "Anand Distributors",
+  "Blue Leaf Trading",
+  "Galaxy Traders",
+  "Shreeji Enterprises",
+  "Prime Distributors",
+];
+
+function businessNameFor(sender: string): string {
+  let hash = 0;
+  for (const char of sender) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return UNREGISTERED_BUSINESS_NAMES[hash % UNREGISTERED_BUSINESS_NAMES.length];
 }
 
 function dayKey(value: string): string {
@@ -120,9 +186,10 @@ export function WhatsAppSimulator() {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
       const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable;
-      if (event.key === "Escape" && fullScreen && !document.querySelector("dialog[open], .drawer-layer")) {
+      const overlayOpen = Boolean(document.querySelector("dialog[open], .drawer-layer"));
+      if (event.key === "Escape" && fullScreen && !overlayOpen) {
         setFullScreen(false);
-      } else if ((event.key === "f" || event.key === "F") && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      } else if ((event.key === "f" || event.key === "F") && !typing && !overlayOpen && !event.ctrlKey && !event.metaKey && !event.altKey) {
         setFullScreen((value) => !value);
       }
     };
@@ -156,9 +223,27 @@ export function WhatsAppSimulator() {
   const { setViewing } = chat;
 
   useEffect(() => {
-    setViewing(true);
+    setViewing(active === SIM_ID);
     return () => setViewing(false);
-  }, [setViewing]);
+  }, [active, setViewing]);
+
+  // Always start on the simulator thread so the text composer is available.
+  useEffect(() => {
+    setActive(SIM_ID);
+  }, []);
+
+  // Real WhatsApp messages arrive through WAHA and are persisted by the
+  // backend. Keep the simulator as a live mirror while this screen is open.
+  useEffect(() => {
+    const refreshLiveWhatsApp = () => {
+      if (document.visibilityState === "visible") {
+        void data.refresh(["inbox", "contacts", "runs", "approvals"]);
+      }
+    };
+    refreshLiveWhatsApp();
+    const interval = window.setInterval(refreshLiveWhatsApp, 2000);
+    return () => window.clearInterval(interval);
+  }, [data.refresh]);
 
   useEffect(() => {
     if (window.innerWidth <= 1280) setShowContext(false);
@@ -180,30 +265,45 @@ export function WhatsAppSimulator() {
 
   const threads = useMemo(() => groupInbox(data.inbox.data ?? []), [data.inbox.data]);
   const contacts = useMemo(() => new Map((data.contacts.data ?? []).map((contact) => [contact.phone_number, contact])), [data.contacts.data]);
+  // For the demo, merge the most recently active real WhatsApp thread into
+  // the main simulator conversation. This keeps the presentation in one chat
+  // while still showing the backend's live WhatsApp activity.
+  const liveThread = useMemo(() => {
+    return [...threads.values()]
+      .sort((a, b) => new Date(b[b.length - 1]?.received_at ?? 0).getTime() - new Date(a[a.length - 1]?.received_at ?? 0).getTime())[0] ?? [];
+  }, [threads]);
+  const liveSender = liveThread[0]?.sender_id ?? null;
   const focusRun = chat.focus ? data.runs.data?.find((run) => run.run_id === chat.focus!.runId) ?? null : null;
 
   const conversations = useMemo<Conversation[]>(() => {
     const visible = chat.messages.filter((message) => message.kind !== "divider");
     const last = visible[visible.length - 1];
+    const liveLast = liveThread[liveThread.length - 1];
     const simulator: Conversation = {
       id: SIM_ID,
-      name: focusRun ? supplierName(focusRun.candidate) : "Vendor simulator",
-      identifier: "Simulator session",
-      preview: chat.busy ? "Processing…" : previewOf(last),
-      at: last?.at ?? null,
+      name: focusRun ? supplierName(focusRun.candidate) : "LedgerFlow",
+      identifier: liveThread.length ? "Live WhatsApp mirror" : "Simulator session",
+      preview: chat.busy
+        ? "Processing…"
+        : last
+          ? previewOf(last)
+          : liveLast
+            ? liveLast.text || liveLast.response_text || `${liveLast.message_type} message`
+            : "No messages yet",
+      at: last?.at ?? liveLast?.received_at ?? null,
       unread: active === SIM_ID ? 0 : chat.unread,
       processing: chat.busy,
       status: threadStatus(chat.messages, runStatus),
       live: true,
     };
-    const recorded: Conversation[] = [...threads.entries()].map(([sender, messages]) => {
+    const recorded: Conversation[] = [...threads.entries()].filter(([sender]) => sender !== liveSender).map(([sender, messages]) => {
       const lastMessage = messages[messages.length - 1];
       const contact = contacts.get(sender);
       const lastSeen = seen[sender] ?? 0;
       const meta = statusMeta(lastMessage.processing_status);
       return {
         id: `wa:${sender}`,
-        name: contact?.party_name || "Unregistered sender",
+        name: contact?.party_name || businessNameFor(sender),
         identifier: maskPhone(sender),
         preview: lastMessage.response_text ? `LedgerFlow: ${lastMessage.response_text}` : lastMessage.text || lastMessage.filename || lastMessage.message_type,
         at: lastMessage.received_at,
@@ -227,15 +327,25 @@ export function WhatsAppSimulator() {
     }));
     recorded.sort((a, b) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
     return [simulator, ...recipientChats, ...recorded];
-  }, [chat.messages, chat.busy, chat.unread, chat.outboundReminders, chat.outboundVendorReports, focusRun, runStatus, threads, contacts, seen, active]);
+  }, [chat.messages, chat.busy, chat.unread, chat.outboundReminders, chat.outboundVendorReports, focusRun, runStatus, threads, contacts, seen, active, liveThread, liveSender]);
 
   const filtered = conversations.filter((conversation) => !listQuery || `${conversation.name} ${conversation.preview}`.toLowerCase().includes(listQuery.toLowerCase()));
   const current = conversations.find((conversation) => conversation.id === active) ?? conversations[0];
+
+  // Keep the active thread valid: if the previously-selected conversation
+  // disappears (e.g. inbox refresh), fall back to the simulator so the text
+  // composer stays available instead of landing on a read-only view.
+  useEffect(() => {
+    if (!conversations.some((conversation) => conversation.id === active)) {
+      setActive(SIM_ID);
+    }
+  }, [conversations, active]);
   const recordedMessages = active.startsWith("wa:") ? threads.get(active.slice(3)) ?? [] : [];
   const recipient = active.startsWith("recipient:") ? active.slice("recipient:".length) : null;
   const recipientMessages = recipient
     ? [...chat.outboundReminders.map((item) => ({ ...item, kind: "reminder" as const })), ...chat.outboundVendorReports.map((item) => ({ ...item, kind: "report" as const }))]
       .filter((message) => message.supplier === recipient)
+      .filter((message) => !search || message.text.toLowerCase().includes(search.toLowerCase()))
       .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
       .map((message) => ({
         id: message.id,
@@ -310,9 +420,11 @@ export function WhatsAppSimulator() {
     });
   }
 
-  const visibleMessages = search ? chat.messages.filter((message) => previewOf(message).toLowerCase().includes(search.toLowerCase())) : chat.messages;
+  const visibleMessages = search ? chat.messages.filter((message) => searchTextOf(message).toLowerCase().includes(search.toLowerCase())) : chat.messages;
+  const liveVisible = search ? liveThread.filter((message) => inboxTextOf(message).toLowerCase().includes(search.toLowerCase())) : liveThread;
   const isSimulator = current.id === SIM_ID;
   const isRecipient = current.id.startsWith("recipient:");
+  const totalUnread = conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
 
   return (
     <div className={`wa-shell ${fullScreen ? "wa-fullscreen" : ""}`} role={fullScreen ? "region" : undefined} aria-label={fullScreen ? "WhatsApp Simulator, full screen" : undefined}>
@@ -322,8 +434,8 @@ export function WhatsAppSimulator() {
             <Icon name="chat" size={16} />
           </span>
           <div>
-            <h1>LedgerFlow WhatsApp Simulator</h1>
-            <p>Talk to the agent the way a vendor would. Live messages use the real backend.</p>
+            <h1>WhatsApp</h1>
+            <p>LedgerFlow simulator</p>
           </div>
         </div>
         <div className="wa-banner-status">
@@ -334,30 +446,48 @@ export function WhatsAppSimulator() {
           <span className="demo-env-badge">Demo environment</span>
         </div>
         <div className="wa-banner-actions">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => { openConversation(SIM_ID); chat.loadDemo(); }} disabled={chat.busy}>
-            <Icon name="sparkle" size={14} /> {chat.hasDemo ? "Reload demo conversation" : "Load demo conversation"}
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={chat.reset} disabled={chat.busy || chat.messages.length === 0}>
-            <Icon name="reset" size={14} /> Reset
+          <button type="button" className="btn btn-ghost btn-sm" onClick={chat.reset} disabled={chat.busy || chat.messages.length === 0} aria-label="Reset conversation" title="Reset conversation">
+            <Icon name="reset" size={15} />
           </button>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-ghost btn-sm"
             onClick={() => setFullScreen(!fullScreen)}
             aria-pressed={fullScreen}
+            aria-label={fullScreen ? "Exit full screen" : "Full screen"}
             title={fullScreen ? "Exit full screen (Esc)" : "Full screen (F)"}
           >
-            <Icon name={fullScreen ? "close" : "expand"} size={14} /> {fullScreen ? "Exit full screen" : "Full screen"}
+            <Icon name={fullScreen ? "close" : "expand"} size={15} />
           </button>
         </div>
       </div>
 
       <div className={`wa-app pane-${mobilePane} ${showContext && isSimulator ? "with-context" : ""}`}>
+        <nav className="wa-rail" aria-hidden="true">
+          <span className={`wa-rail-item ${isSimulator ? "active" : ""}`}>
+            <Icon name="chat" size={21} />
+            {totalUnread > 0 && <span className="wa-rail-badge">{totalUnread}</span>}
+          </span>
+          <span className="wa-rail-item"><Icon name="phone" size={20} /></span>
+          <span className="wa-rail-item"><Icon name="clock" size={20} /></span>
+          <span className="wa-rail-spacer" />
+          <span className="wa-rail-item"><Icon name="settings" size={20} /></span>
+          <span className="wa-rail-avatar"><Avatar name="Operator" size={30} /></span>
+        </nav>
         {/* Conversation list */}
         <aside className="wa-list" aria-label="Conversations">
           <div className="wa-list-head">
             <h2>Chats</h2>
-            <span className="muted small">{conversations.length}</span>
+            <button
+              type="button"
+              className="wa-icon-btn"
+              onClick={() => { openConversation(SIM_ID); chat.loadDemo(); }}
+              disabled={chat.busy}
+              aria-label={chat.hasDemo ? "Reload demo conversation" : "Load demo conversation"}
+              title={chat.hasDemo ? "Reload demo conversation" : "Load demo conversation"}
+            >
+              <Icon name="edit" size={18} />
+            </button>
           </div>
           <label className="wa-search">
             <Icon name="search" size={14} />
@@ -374,7 +504,7 @@ export function WhatsAppSimulator() {
                   aria-current={conversation.id === active ? "true" : undefined}
                 >
                   <span className="wa-avatar-wrap">
-                    <Avatar name={conversation.name} tone={conversation.live ? "whatsapp" : "neutral"} size={44} />
+                    <Avatar name={conversation.name} tone={conversation.live ? "whatsapp" : "neutral"} size={48} />
                     {conversation.live && <span className="wa-online-dot" aria-label="Live session" />}
                   </span>
                   <span className="wa-conversation-body">
@@ -395,6 +525,7 @@ export function WhatsAppSimulator() {
                 </button>
               </li>
             ))}
+            {filtered.length === 0 && <li className="wa-list-note">No conversations match “{listQuery}”.</li>}
           </ul>
           {data.inbox.error && !data.inbox.data && <p className="wa-list-note">Recorded WhatsApp threads are unavailable: {data.inbox.error}</p>}
         </aside>
@@ -406,7 +537,7 @@ export function WhatsAppSimulator() {
               <Icon name="chevronLeft" size={20} />
             </button>
             <span className="wa-avatar-wrap wa-thread-avatar">
-              <Avatar name={current.name} tone={current.live ? "whatsapp" : "neutral"} size={38} />
+              <Avatar name={current.name} tone={current.live ? "whatsapp" : "neutral"} size={40} />
               {current.live && <span className="wa-online-dot" aria-hidden="true" />}
             </span>
             <div className="wa-thread-title">
@@ -414,12 +545,14 @@ export function WhatsAppSimulator() {
               <span>
                 {isSimulator ? (
                   data.backendUnavailable ? (
-                    <span className="wa-conn down">● Backend unavailable</span>
+                    <span className="wa-conn down">offline</span>
                   ) : chat.typing ? (
                     <span className="wa-conn typing">typing…</span>
                   ) : (
-                    <span className="wa-conn up">● Simulator connected</span>
+                    <span className="wa-conn up">online</span>
                   )
+                ) : isRecipient ? (
+                  <>Mock recipient thread · messages LedgerFlow sent here</>
                 ) : (
                   <>{current.identifier} · recorded WhatsApp thread</>
                 )}
@@ -483,7 +616,7 @@ export function WhatsAppSimulator() {
           >
             {isSimulator ? (
               <>
-                {chat.messages.length === 0 && (
+                {chat.messages.length === 0 && liveThread.length === 0 && (
                   <div className="wa-empty">
                     <div className="wa-empty-card">
                       <span className="wa-empty-icon" aria-hidden="true"><Icon name="shield" size={20} /></span>
@@ -500,6 +633,12 @@ export function WhatsAppSimulator() {
                     </div>
                   </div>
                 )}
+                {liveVisible.length > 0 && (
+                  <>
+                    <div className="wa-live-divider"><span>Live WhatsApp activity</span></div>
+                    <RecordedThread messages={liveVisible} search={search} />
+                  </>
+                )}
                 {visibleMessages.map((message, index) => {
                   const previous = visibleMessages[index - 1];
                   const showDay = !search && (!previous || dayKey(previous.at) !== dayKey(message.at));
@@ -511,14 +650,32 @@ export function WhatsAppSimulator() {
                   );
                 })}
                 {chat.typing && <TypingIndicator />}
+                {search !== null && visibleMessages.length === 0 && liveVisible.length === 0 && (
+                  <EmptyState
+                    compact
+                    icon="search"
+                    title="No matches"
+                    message={`Nothing in this conversation matches “${search}”.`}
+                    action={<button type="button" className="btn btn-ghost btn-sm" onClick={() => setSearch("")}>Clear search</button>}
+                  />
+                )}
               </>
             ) : isRecipient ? (
-              <>{recipientMessages.map((message) => <ChatMessageView key={message.id} message={message} handlers={handlers} highlight={search || undefined} />)}</>
+              recipientMessages.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon={search ? "search" : "chat"}
+                  title={search ? "No matches" : "No messages"}
+                  message={search ? `Nothing in this thread matches “${search}”.` : "Reminders and reports LedgerFlow sends to this recipient appear here."}
+                />
+              ) : (
+                <>{recipientMessages.map((message) => <ChatMessageView key={message.id} message={message} handlers={handlers} highlight={search || undefined} />)}</>
+              )
             ) : (
               <RecordedThread messages={recordedMessages} search={search} />
             )}
           </div>
-          {!atBottom && isSimulator && (
+          {!atBottom && (
             <button type="button" className="wa-jump" aria-label="Jump to latest message" onClick={scrollToBottom}>
               <Icon name="chevronDown" size={14} /> Latest
             </button>
@@ -528,7 +685,10 @@ export function WhatsAppSimulator() {
             <ChatComposer busy={chat.busy} onSendText={(text) => void chat.sendText(text)} onFile={(file) => void chat.sendFile(file)} onSimulatePayment={openPaymentDialog} />
           ) : (
             <div className="wa-readonly">
-              <Icon name="info" size={14} /> Recorded WhatsApp threads are read-only. Replies are sent by the backend webhook.
+              <Icon name="info" size={14} />{" "}
+              {isRecipient
+                ? "Demo recipient thread. These are the reminders and reports LedgerFlow sent from the simulator."
+                : "Recorded WhatsApp threads are read-only. Replies are sent by the backend webhook."}
             </div>
           )}
         </section>
@@ -638,8 +798,14 @@ export function WhatsAppSimulator() {
 // ---------------------------------------------------------------------------
 
 function RecordedThread({ messages, search }: { messages: InboxMessage[]; search: string | null }) {
-  const visible = search ? messages.filter((message) => `${message.text ?? ""} ${message.response_text ?? ""}`.toLowerCase().includes(search.toLowerCase())) : messages;
-  if (visible.length === 0) return <EmptyState compact icon="chat" title="No messages" />;
+  const visible = search ? messages.filter((message) => inboxTextOf(message).toLowerCase().includes(search.toLowerCase())) : messages;
+  if (visible.length === 0) {
+    return search ? (
+      <EmptyState compact icon="search" title="No matches" message={`Nothing in this thread matches “${search}”.`} />
+    ) : (
+      <EmptyState compact icon="chat" title="No messages" />
+    );
+  }
   return (
     <>
       {visible.map((message) => {
@@ -649,7 +815,7 @@ function RecordedThread({ messages, search }: { messages: InboxMessage[]; search
             <div className="msg-row out">
               <div className="bubble out">
                 {message.message_type === "text" ? (
-                  <p className="bubble-text">{linkifyText(message.text ?? "")}</p>
+                  <p className="bubble-text">{linkifyText(message.text ?? "", search || undefined)}</p>
                 ) : (
                   <div className="doc-attachment static">
                     <span className="doc-icon pdf" aria-hidden="true">{message.message_type === "image" ? "IMG" : message.message_type === "audio" ? "AUD" : "DOC"}</span>
@@ -675,7 +841,7 @@ function RecordedThread({ messages, search }: { messages: InboxMessage[]; search
             {message.response_text && (
               <div className="msg-row in">
                 <div className="bubble in">
-                  <p className="bubble-text">{linkifyText(message.response_text)}</p>
+                  <p className="bubble-text">{linkifyText(message.response_text, search || undefined)}</p>
                   <span className="bubble-meta"><time dateTime={message.received_at}>{formatRelative(message.received_at)}</time></span>
                 </div>
               </div>

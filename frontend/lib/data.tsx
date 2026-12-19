@@ -79,14 +79,23 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<State>(initialState);
   const [backendUnavailable, setBackendUnavailable] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const inFlight = useRef<Promise<void> | null>(null);
+  const inFlight = useRef(new Map<ResourceKey, Promise<void>>());
+  const activeRefreshes = useRef(0);
 
   const refresh = useCallback(async (keys: ResourceKey[] = KEYS) => {
-    // Coalesce overlapping full refreshes (poll + manual click).
-    if (inFlight.current && keys.length === KEYS.length) return inFlight.current;
+    const requested = Array.from(new Set(keys));
+    const pending = requested
+      .map((key) => inFlight.current.get(key))
+      .filter((run): run is Promise<void> => Boolean(run));
+    const toLoad = requested.filter((key) => !inFlight.current.has(key));
+    if (toLoad.length === 0) {
+      await Promise.allSettled(pending);
+      return;
+    }
+    activeRefreshes.current += 1;
+    setRefreshing(true);
     const run = (async () => {
-      setRefreshing(true);
-      const results = await Promise.allSettled(keys.map((key) => LOADERS[key]()));
+      const results = await Promise.allSettled(toLoad.map((key) => LOADERS[key]()));
       const networkFailures = results.filter(
         (result) => result.status === "rejected" && result.reason instanceof ApiError && result.reason.backendUnavailable,
       ).length;
@@ -94,7 +103,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       setState((current) => {
         const next = { ...current };
         results.forEach((result, index) => {
-          const key = keys[index];
+          const key = toLoad[index];
           if (result.status === "fulfilled") {
             next[key] = { data: result.value, error: null, loading: false, updatedAt: now } as never;
           } else {
@@ -104,14 +113,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
         });
         return next;
       });
-      setBackendUnavailable(networkFailures === keys.length);
-      setRefreshing(false);
+      setBackendUnavailable(networkFailures === toLoad.length);
     })();
-    if (keys.length === KEYS.length) inFlight.current = run;
+    toLoad.forEach((key) => inFlight.current.set(key, run));
     try {
-      await run;
+      await Promise.allSettled([...pending, run]);
     } finally {
-      if (keys.length === KEYS.length) inFlight.current = null;
+      toLoad.forEach((key) => inFlight.current.delete(key));
+      activeRefreshes.current -= 1;
+      if (activeRefreshes.current === 0) setRefreshing(false);
     }
   }, []);
 

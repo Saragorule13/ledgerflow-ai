@@ -1,0 +1,15 @@
+
+> ledgerflow-dashboard@0.1.0 dev
+> node node_modules/next/dist/bin/next dev
+
+ ⚠ You are using a non-standard "NODE_ENV" value in your environment. This creates inconsistencies in the project and is strongly advised against. Read more: https://nextjs.org/docs/messages/non-standard-node-env
+ ⚠ Port 3000 is in use by process 2856, using available port 3002 instead.
+   ▲ Next.js 15.5.29
+   - Local:        http://localhost:3002
+   - Network:      http://172.16.0.2:3002
+   - Environments: .env.local
+   - Experiments (use with caution):
+     · proxyTimeout: 180000
+
+ ✓ Starting...
+ ✓ Ready in 2.7s

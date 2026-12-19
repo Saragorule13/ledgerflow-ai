@@ -1,0 +1,4336 @@
+{
+  "dataset": {
+    "name": "Indian GST invoices (synthetic)",
+    "dataset_id": "Divya52/indian-gst-invoices",
+    "url": "https://huggingface.co/datasets/Divya52/indian-gst-invoices",
+    "license": "CC BY 4.0",
+    "config": "synthetic",
+    "split": "test",
+    "sample_size": 20,
+    "synthetic": true
+  },
+  "generated_at": "2026-12-18T19:51:18.238753+00:00",
+  "extractor": {
+    "capability": "extraction",
+    "model": "Qwen/Qwen3.8-27B-FP8"
+  },
+  "thresholds": {
+    "money_tolerance": "0.01",
+    "name_fuzzy_threshold": 0.85
+  },
+  "metrics": {
+    "invoice_count": 20,
+    "ok_count": 19,
+    "error_count": 1,
+    "header_all_correct_rate": 0.6316,
+    "field_accuracy": {
+      "invoice_number": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0
+      },
+      "supplier_name": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0,
+        "fuzzy_threshold": 0.85,
+        "fuzzy_correct": 19,
+        "fuzzy_accuracy": 1.0,
+        "mean_similarity": 1.0
+      },
+      "supplier_gstin": {
+        "applicable": 19,
+        "correct": 14,
+        "accuracy": 0.7368,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0
+      },
+      "invoice_date": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0
+      },
+      "place_of_supply": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0
+      },
+      "reverse_charge": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0
+      },
+      "currency": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0
+      },
+      "subtotal": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0,
+        "mean_abs_error": 0.0,
+        "max_abs_error": 0.0
+      },
+      "tax_amount": {
+        "applicable": 19,
+        "correct": 15,
+        "accuracy": 0.7895,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0,
+        "mean_abs_error": 118.2289,
+        "max_abs_error": 2241.99
+      },
+      "total_amount": {
+        "applicable": 19,
+        "correct": 19,
+        "accuracy": 1.0,
+        "skipped_null_gold": 0,
+        "null_gold_false_positives": 0,
+        "mean_abs_error": 0.0,
+        "max_abs_error": 0.0
+      }
+    },
+    "line_items": {
+      "gold_total": 78,
+      "predicted_total": 78,
+      "matched": 78,
+      "missing": 0,
+      "extra": 0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "exact_count_rate": 1.0,
+      "field_accuracy": {
+        "description": {
+          "applicable": 78,
+          "correct": 78,
+          "accuracy": 1.0
+        },
+        "quantity": {
+          "applicable": 78,
+          "correct": 78,
+          "accuracy": 1.0
+        },
+        "unit_price": {
+          "applicable": 78,
+          "correct": 77,
+          "accuracy": 0.9872
+        },
+        "tax_rate": {
+          "applicable": 78,
+          "correct": 78,
+          "accuracy": 1.0
+        },
+        "hsn_code": {
+          "applicable": 78,
+          "correct": 78,
+          "accuracy": 1.0
+        }
+      },
+      "description_fuzzy": {
+        "threshold": 0.85,
+        "applicable": 78,
+        "correct": 78,
+        "accuracy": 1.0,
+        "mean_similarity": 1.0
+      }
+    },
+    "confidence": {
+      "count": 19,
+      "mean_predicted": 0.9816,
+      "ece": 0.35,
+      "accuracy": 0.6316,
+      "bins": [
+        {
+          "range": "0.9-1.0",
+          "count": 19,
+          "mean_confidence": 0.9816,
+          "accuracy": 0.6316
+        }
+      ]
+    },
+    "latency": {
+      "count": 3,
+      "p50_ms": 8442.55,
+      "p95_ms": 14387.9,
+      "mean_ms": 10182.0054
+    },
+    "rules_observed": {
+      "totals_evaluated": 19,
+      "totals_pass_rate": 0.0526,
+      "confidence_evaluated": 19,
+      "confidence_pass_rate": 1.0,
+      "validation_errors": 0
+    },
+    "gold_stats": {
+      "round_off_present_count": 18,
+      "round_off_present_share": 0.9474,
+      "round_off_mean_abs": 0.2332
+    }
+  },
+  "per_invoice": [
+    {
+      "id": "syn_0_00000",
+      "file_name": "images/syn_0_00000.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "classic",
+      "supply_type": "inter_state",
+      "gold_round_off": 0.25,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "3961",
+          "predicted": "3961"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Bharat Traders Pvt Ltd",
+          "predicted": "BHARAT TRADERS PVT LTD",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "36GUOCL7121F4Z2",
+          "predicted": "36GUOCL7121F4Z2"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-01-27",
+          "predicted": "2026-01-27"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Delhi (07)",
+          "predicted": "Delhi"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "143264.24",
+          "predicted": "143264.24",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "25585.51",
+          "predicted": "25585.51",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "168850.0",
+          "predicted": "168850.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 6,
+        "predicted_count": 6,
+        "matched": 6,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Housekeeping Services",
+              "predicted": "Housekeeping Services",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "15930.0",
+              "predicted": "15930.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "998533",
+              "predicted": "998533"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ball Pen (Box of 50)",
+              "predicted": "Ball Pen (Box of 50)",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "4.0",
+              "predicted": "4",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "346.0",
+              "predicted": "346.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9608",
+              "predicted": "9608"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Plastic Chair",
+              "predicted": "Plastic Chair",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "806.0",
+              "predicted": "806.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9401",
+              "predicted": "9401"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Masala Tea 1kg",
+              "predicted": "Masala Tea 1kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "518.08",
+              "predicted": "518.08",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0902",
+              "predicted": "0902"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Laptop 14 inch i5",
+              "predicted": "Laptop 14 inch i5",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "49582.0",
+              "predicted": "49582.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8471",
+              "predicted": "8471"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ceiling Fan 1200mm",
+              "predicted": "Ceiling Fan 1200mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "4.0",
+              "predicted": "4",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2124.0",
+              "predicted": "2124.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8414",
+              "predicted": "8414"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=143264.24, discount=0, freight=0, other_charges=0, tax=25585.512, cess=0, total=168849.752.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00008",
+      "file_name": "images/syn_0_00008.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "minimal",
+      "supply_type": "inter_state",
+      "gold_round_off": -0.2,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "733",
+          "predicted": "733"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Shree Solutions",
+          "predicted": "SHREE SOLUTIONS",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "19KZYCG1000W1Z1",
+          "predicted": "19KZYCG1000W1Z1"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2025-04-05",
+          "predicted": "2025-04-05"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Maharashtra (27)",
+          "predicted": "Maharashtra"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "175630.0",
+          "predicted": "175630.00",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "44707.2",
+          "predicted": "44707.20",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "220337.0",
+          "predicted": "220337.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 2,
+        "predicted_count": 2,
+        "matched": 2,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Split AC 1.5 Ton",
+              "predicted": "Split AC 1.5 Ton",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "43646.0",
+              "predicted": "43646.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "28.0",
+              "predicted": "28",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8415",
+              "predicted": "8415"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Housekeeping Services",
+              "predicted": "Housekeeping Services",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "22346.0",
+              "predicted": "22346.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "998533",
+              "predicted": "998533"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=175630.00, discount=0, freight=0, other_charges=0, tax=44707.20, cess=0, total=220337.20.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00013",
+      "file_name": "images/syn_0_00013.jpg",
+      "split": "test",
+      "level": "scan",
+      "layout": "minimal",
+      "supply_type": "inter_state",
+      "gold_round_off": -0.46,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "INV/25-26/0692",
+          "predicted": "INV/25-26/0692"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Bharat Industries",
+          "predicted": "BHARAT INDUSTRIES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "33HSPCS0751U1ZD",
+          "predicted": "33HSPCS0751U1ZD"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-01-26",
+          "predicted": "2026-01-26"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Gujarat (24)",
+          "predicted": "Gujarat"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "75641.75",
+          "predicted": "75641.75",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "9870.71",
+          "predicted": "9870.71",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "85512.0",
+          "predicted": "85512.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 4,
+        "predicted_count": 4,
+        "matched": 4,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Masala Tea 1kg",
+              "predicted": "Masala Tea 1kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "391.0",
+              "predicted": "391.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0902",
+              "predicted": "0902"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Refined Sunflower Oil 15L",
+              "predicted": "Refined Sunflower Oil 15L",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1811.32",
+              "predicted": "1811.32",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1512",
+              "predicted": "1512"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Laptop 14 inch i5",
+              "predicted": "Laptop 14 inch i5",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "46835.55",
+              "predicted": "46835.55",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8471",
+              "predicted": "8471"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "952.0",
+              "predicted": "952.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=75641.75, discount=0, freight=0, other_charges=0, tax=9870.709, cess=0, total=85512.459.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00040",
+      "file_name": "images/syn_0_00040.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "thermal",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.04,
+      "status": "error",
+      "error": "ValidationError: 1 validation error for LineItem\nquantity\n  Input should be a valid decimal [type=decimal_parsing, input_value='4 REAM', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/decimal_parsing"
+    },
+    {
+      "id": "syn_0_00034",
+      "file_name": "images/syn_0_00034.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "thermal",
+      "supply_type": "intra_state",
+      "gold_round_off": -0.34,
+      "confidence": 0.95,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "4950",
+          "predicted": "4950"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Sai Stores",
+          "predicted": "SAI STORES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "29NELPX1776G2ZE",
+          "predicted": "29NELPX1776G2ZE"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2025-07-01",
+          "predicted": "2025-07-01"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Karnataka (29)",
+          "predicted": "Karnataka"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "Rs"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "36253.08",
+          "predicted": "36253.08",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "2491.26",
+          "predicted": "2491.26",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "38744.0",
+          "predicted": "38744.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 5,
+        "predicted_count": 5,
+        "matched": 5,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Freight Charges (GTA)",
+              "predicted": "Freight Charges (GTA)",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "7815.08",
+              "predicted": "7815.08",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "996511",
+              "predicted": "996511"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "20.0",
+              "predicted": "20",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "753.0",
+              "predicted": "753.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Masala Tea 1kg",
+              "predicted": "Masala Tea 1kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "561.0",
+              "predicted": "561.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0902",
+              "predicted": "0902"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ceiling Fan 1200mm",
+              "predicted": "Ceiling Fan 1200mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2610.0",
+              "predicted": "2610.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8414",
+              "predicted": "8414"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Refined Sunflower Oil 15L",
+              "predicted": "Refined Sunflower Oil 15L",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "4.0",
+              "predicted": "4",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1759.0",
+              "predicted": "1759.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1512",
+              "predicted": "1512"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=36253.08, discount=0, freight=7815.08, other_charges=0, tax=2491.254, cess=0, total=46559.414.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00024",
+      "file_name": "images/syn_0_00024.jpg",
+      "split": "test",
+      "level": "scan",
+      "layout": "minimal",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.46,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "GST-3004",
+          "predicted": "GST-3004"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Sahyadri Agencies",
+          "predicted": "SAHYADRI AGENCIES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "incorrect",
+          "expected": "27PXMFW3368K3ZO",
+          "predicted": "27PXMFW3368K3Z0"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-08-18",
+          "predicted": "2026-08-18"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Maharashtra (27)",
+          "predicted": "Maharashtra"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "74356.7",
+          "predicted": "74356.70",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "3717.84",
+          "predicted": "3717.84",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "78075.0",
+          "predicted": "78075.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 3,
+        "predicted_count": 3,
+        "matched": 3,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Freight Charges (GTA)",
+              "predicted": "Freight Charges (GTA)",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "14478.0",
+              "predicted": "14478.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "996511",
+              "predicted": "996511"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "777.27",
+              "predicted": "777.27",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Masala Tea 1kg",
+              "predicted": "Masala Tea 1kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "50.0",
+              "predicted": "50",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "463.0",
+              "predicted": "463.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0902",
+              "predicted": "0902"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=74356.70, discount=0, freight=0, other_charges=0, tax=3717.835, cess=0, total=78074.535.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00102",
+      "file_name": "images/syn_0_00102.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "classic",
+      "supply_type": "intra_state",
+      "gold_round_off": -0.18,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "INV/25-26/1680",
+          "predicted": "INV/25-26/1680"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Krishna Industries LLP",
+          "predicted": "KRISHNA INDUSTRIES LLP",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "27SOWCZ7572W1Z4",
+          "predicted": "27SOWCZ7572W1Z4"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-03-12",
+          "predicted": "2026-03-12"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Maharashtra (27)",
+          "predicted": "Maharashtra"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "29151.0",
+          "predicted": "29151.00",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "5247.18",
+          "predicted": "5247.18",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "34398.0",
+          "predicted": "34398.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 2,
+        "predicted_count": 2,
+        "matched": 2,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Annual Maintenance Contract",
+              "predicted": "Annual Maintenance Contract",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "9106.0",
+              "predicted": "9106.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "998713",
+              "predicted": "998713"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Plastic Chair",
+              "predicted": "Plastic Chair",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "611.0",
+              "predicted": "611.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9401",
+              "predicted": "9401"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=29151.00, discount=0, freight=0, other_charges=0, tax=5247.18, cess=0, total=34398.18.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00059",
+      "file_name": "images/syn_0_00059.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "handwritten",
+      "supply_type": "inter_state",
+      "gold_round_off": -0.06,
+      "confidence": 0.9,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "202627/01584",
+          "predicted": "202627/01584"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Sahyadri & Sons",
+          "predicted": "SAHYADRI & SONS",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "incorrect",
+          "expected": "32KFJCH6586Y3ZP",
+          "predicted": "32KFFJCH6586Y3ZP"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-06-25",
+          "predicted": "2026-06-25"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Maharashtra (27)",
+          "predicted": "Maharashtra (27)"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "252269.0",
+          "predicted": "252269.00",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "45360.06",
+          "predicted": "45360.06",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "297629.0",
+          "predicted": "297629.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 4,
+        "predicted_count": 4,
+        "matched": 4,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Corrugated Carton Box",
+              "predicted": "Corrugated Carton Box",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "6.0",
+              "predicted": "6",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "62.0",
+              "predicted": "62.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4819",
+              "predicted": "4819"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Annual Maintenance Contract",
+              "predicted": "Annual Maintenance Contract",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "38882.0",
+              "predicted": "38882.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "998713",
+              "predicted": "998713"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ceiling Fan 1200mm",
+              "predicted": "Ceiling Fan 1200MM",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1966.0",
+              "predicted": "1966.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8414",
+              "predicted": "8414"
+            }
+          },
+          {
+            "match_score": 0.85,
+            "description": {
+              "outcome": "correct",
+              "expected": "Split AC 1.5 Ton",
+              "predicted": "Split AC 1.5 Ton",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "incorrect",
+              "expected": "43773.0",
+              "predicted": "43793.00",
+              "abs_error": 20.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8415",
+              "predicted": "8415"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=252329.00, discount=0, freight=0, other_charges=0, tax=45370.86, cess=0, total=297699.86.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00131",
+      "file_name": "images/syn_0_00131.jpg",
+      "split": "test",
+      "level": "scan",
+      "layout": "minimal",
+      "supply_type": "intra_state",
+      "gold_round_off": -0.21,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "202526/04205",
+          "predicted": "202526/04205"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Sai Solutions",
+          "predicted": "SAI SOLUTIONS",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "incorrect",
+          "expected": "24DAZCS5734I2ZL",
+          "predicted": "24DAZCS5734T2ZL"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2025-07-10",
+          "predicted": "2025-07-10"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Gujarat (24)",
+          "predicted": "Gujarat"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "127513.65",
+          "predicted": "127513.65",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "16407.56",
+          "predicted": "16407.56",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "143921.0",
+          "predicted": "143921.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 8,
+        "predicted_count": 8,
+        "matched": 8,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Toor Dal",
+              "predicted": "Toor Dal",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "173.0",
+              "predicted": "173.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "0.0",
+              "predicted": "0",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0713",
+              "predicted": "0713"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Corrugated Carton Box",
+              "predicted": "Corrugated Carton Box",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "25.0",
+              "predicted": "25.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4819",
+              "predicted": "4819"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Refined Sunflower Oil 15L",
+              "predicted": "Refined Sunflower Oil 15L",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2312.09",
+              "predicted": "2312.09",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1512",
+              "predicted": "1512"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Copper Wire 1.5 sq mm 90m",
+              "predicted": "Copper Wire 1.5 sq mm 90m",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1951.0",
+              "predicted": "1951.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8544",
+              "predicted": "8544"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ceiling Fan 1200mm",
+              "predicted": "Ceiling Fan 1200mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "25.0",
+              "predicted": "25",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2758.0",
+              "predicted": "2758.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8414",
+              "predicted": "8414"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Hand Sanitizer 500ml",
+              "predicted": "Hand Sanitizer 500ml",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "181.0",
+              "predicted": "181.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "3808",
+              "predicted": "3808"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "50.0",
+              "predicted": "50",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "695.0",
+              "predicted": "695.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "A4 Copier Paper 75 GSM",
+              "predicted": "A4 Copier Paper 75 GSM",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "248.92",
+              "predicted": "248.92",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4802",
+              "predicted": "4802"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=127513.65, discount=0, freight=0, other_charges=0, tax=16407.5665, cess=0, total=143921.2165.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00160",
+      "file_name": "images/syn_0_00160.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "minimal",
+      "supply_type": "inter_state",
+      "gold_round_off": -0.29,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "202526/03686",
+          "predicted": "202526/03686"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Navkar Stores",
+          "predicted": "NAVKAR STORES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "19GNDFN3422W1ZN",
+          "predicted": "19GNDFN3422W1ZN"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-03-29",
+          "predicted": "2026-03-29"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Tamil Nadu (33)",
+          "predicted": "Tamil Nadu"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "180776.51",
+          "predicted": "180776.51",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "25875.78",
+          "predicted": "25875.78",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "206652.0",
+          "predicted": "206652.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 6,
+        "predicted_count": 6,
+        "matched": 6,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "542.17",
+              "predicted": "542.17",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "A4 Copier Paper 75 GSM",
+              "predicted": "A4 Copier Paper 75 GSM",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "291.0",
+              "predicted": "291.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4802",
+              "predicted": "4802"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Laptop 14 inch i5",
+              "predicted": "Laptop 14 inch i5",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "64612.0",
+              "predicted": "64612.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8471",
+              "predicted": "8471"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Corrugated Carton Box",
+              "predicted": "Corrugated Carton Box",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "20.0",
+              "predicted": "20",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "52.0",
+              "predicted": "52.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4819",
+              "predicted": "4819"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Leather Shoes",
+              "predicted": "Leather Shoes",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "50.0",
+              "predicted": "50",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "969.0",
+              "predicted": "969.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6403",
+              "predicted": "6403"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Paracetamol 500mg Strip",
+              "predicted": "Paracetamol 500mg Strip",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "29.0",
+              "predicted": "29.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "3004",
+              "predicted": "3004"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=180776.51, discount=0, freight=0, other_charges=0, tax=25875.7755, cess=0, total=206652.2855.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00064",
+      "file_name": "images/syn_0_00064.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "classic",
+      "supply_type": "intra_state",
+      "gold_round_off": -0.28,
+      "confidence": 0.95,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "202526/02834",
+          "predicted": "202526/02834"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Krishna Agencies Private Limited",
+          "predicted": "KRISHNA AGENCIES PRIVATE LIMITED",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "incorrect",
+          "expected": "07CWNCU2276O1Z9",
+          "predicted": "07CWN CU227601Z9"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2025-05-05",
+          "predicted": "2025-05-05"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Delhi (07)",
+          "predicted": "Delhi"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "25028.2",
+          "predicted": "25028.20",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "incorrect",
+          "expected": "4505.08",
+          "predicted": "4508.08",
+          "abs_error": 3.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "29533.0",
+          "predicted": "29533.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 2,
+        "predicted_count": 2,
+        "matched": 2,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Leather Shoes",
+              "predicted": "Leather Shoes",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "3367.0",
+              "predicted": "3367.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6403",
+              "predicted": "6403"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ceiling Fan 1200mm",
+              "predicted": "Ceiling Fan 1200mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2166.12",
+              "predicted": "2166.12",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8414",
+              "predicted": "8414"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=25028.20, discount=0, freight=0, other_charges=0, tax=4505.076, cess=0, total=29533.276.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00147",
+      "file_name": "images/syn_0_00147.jpg",
+      "split": "test",
+      "level": "scan",
+      "layout": "handwritten",
+      "supply_type": "inter_state",
+      "gold_round_off": -0.21,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "4628",
+          "predicted": "4628"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Sai Corporation",
+          "predicted": "SAI CORPORATION",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "27HCWFK7461H4Z9",
+          "predicted": "27HCWFK7461H4Z9"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-05-13",
+          "predicted": "2026-05-13"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Telangana (36)",
+          "predicted": "Telangana"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "49458.16",
+          "predicted": "49458.16",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "3111.05",
+          "predicted": "3111.05",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "52569.0",
+          "predicted": "52569.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 6,
+        "predicted_count": 6,
+        "matched": 6,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "838.0",
+              "predicted": "838.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Hand Sanitizer 500ml",
+              "predicted": "Hand Sanitizer 500ml",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "25.0",
+              "predicted": "25",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "149.0",
+              "predicted": "149.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "3808",
+              "predicted": "3808"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Toor Dal",
+              "predicted": "Toor Dal",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "20.0",
+              "predicted": "20",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "137.2",
+              "predicted": "137.20",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "0.0",
+              "predicted": "0",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0713",
+              "predicted": "0713"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Freight Charges (GTA)",
+              "predicted": "Freight Charges (GTA)",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "2.0",
+              "predicted": "2",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "7346.0",
+              "predicted": "7346.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "996511",
+              "predicted": "996511"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Refined Sunflower Oil 15L",
+              "predicted": "Refined Sunflower Oil 15L",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1962.0",
+              "predicted": "1962.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1512",
+              "predicted": "1512"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Consulting Services",
+              "predicted": "Consulting Services",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2239.16",
+              "predicted": "2239.16",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "998311",
+              "predicted": "998311"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=49458.16, discount=0, freight=0, other_charges=0, tax=3111.0488, cess=0, total=52569.2088.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00164",
+      "file_name": "images/syn_0_00164.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "handwritten",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.33,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "INV/26-27/1366",
+          "predicted": "INV/26-27/1366"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Kaveri Marketing",
+          "predicted": "KAVERI MARKETING",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "09MHIFM9174R2ZF",
+          "predicted": "09MHIFM9174R2ZF"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-09-05",
+          "predicted": "2026-09-05"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Uttar Pradesh (09)",
+          "predicted": "Uttar Pradesh"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "59942.09",
+          "predicted": "59942.09",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "10789.58",
+          "predicted": "10789.58",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "70732.0",
+          "predicted": "70732.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 3,
+        "predicted_count": 3,
+        "matched": 3,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Office Table",
+              "predicted": "Office Table",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "6.0",
+              "predicted": "6",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "9613.0",
+              "predicted": "9613.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9403",
+              "predicted": "9403"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Copper Wire 1.5 sq mm 90m",
+              "predicted": "Copper Wire 1.5 sq mm 90m",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1909.66",
+              "predicted": "1909.66",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8544",
+              "predicted": "8544"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Wireless Mouse",
+              "predicted": "Wireless Mouse",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "354.43",
+              "predicted": "354.43",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8471",
+              "predicted": "8471"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=59942.09, discount=0, freight=0, other_charges=0, tax=10789.5762, cess=0, total=70731.6662.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00074",
+      "file_name": "images/syn_0_00074.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "handwritten",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.32,
+      "confidence": 0.95,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "TI-4317",
+          "predicted": "TI-4317"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Shree Corporation LLP",
+          "predicted": "SHREE CORPORATION LLP",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "33GTZCX8876R1ZD",
+          "predicted": "33GTZCX8876R1ZD"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-02-03",
+          "predicted": "2026-02-03"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Tamil Nadu (33)",
+          "predicted": "Tamil Nadu"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "17785.44",
+          "predicted": "17785.44",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "incorrect",
+          "expected": "2645.24",
+          "predicted": "2644.88",
+          "abs_error": 0.36
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "20431.0",
+          "predicted": "20431.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 3,
+        "predicted_count": 3,
+        "matched": 3,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "6.0",
+              "predicted": "6",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "713.0",
+              "predicted": "713.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "TMT Steel Bar 12mm",
+              "predicted": "TMT Steel Bar 12mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "20.0",
+              "predicted": "20",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "75.0",
+              "predicted": "75.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "7214",
+              "predicted": "7214"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "PVC Pipe 4 inch 6m",
+              "predicted": "PVC Pipe 4 inch 6m",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1000.62",
+              "predicted": "1000.62",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "3917",
+              "predicted": "3917"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=17785.44, discount=0, freight=0, other_charges=0, tax=2645.2392, cess=0, total=20430.6792.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00239",
+      "file_name": "images/syn_0_00239.jpg",
+      "split": "test",
+      "level": "scan",
+      "layout": "minimal",
+      "supply_type": "inter_state",
+      "gold_round_off": 0.22,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "1115",
+          "predicted": "1115"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Kaveri Suppliers LLP",
+          "predicted": "KAVERI SUPPLIERS LLP",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "09AEVCT6110N1ZE",
+          "predicted": "09AEVCT6110N1ZE"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-03-17",
+          "predicted": "2026-03-17"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Delhi (07)",
+          "predicted": "Delhi"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "356420.58",
+          "predicted": "356420.58",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "63996.2",
+          "predicted": "63996.20",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "420417.0",
+          "predicted": "420417.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 5,
+        "predicted_count": 5,
+        "matched": 5,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ceiling Fan 1200mm",
+              "predicted": "Ceiling Fan 1200mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "100.0",
+              "predicted": "100",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2716.1",
+              "predicted": "2716.10",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8414",
+              "predicted": "8414"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Corrugated Carton Box",
+              "predicted": "Corrugated Carton Box",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "20.0",
+              "predicted": "20",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "37.0",
+              "predicted": "37.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4819",
+              "predicted": "4819"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Annual Maintenance Contract",
+              "predicted": "Annual Maintenance Contract",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "15207.63",
+              "predicted": "15207.63",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "998713",
+              "predicted": "998713"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Masala Tea 1kg",
+              "predicted": "Masala Tea 1kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "486.95",
+              "predicted": "486.95",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0902",
+              "predicted": "0902"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Office Table",
+              "predicted": "Office Table",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "6.0",
+              "predicted": "6",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "11396.0",
+              "predicted": "11396.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9403",
+              "predicted": "9403"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=356420.58, discount=0, freight=0, other_charges=0, tax=63996.2009, cess=0, total=420416.7809.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00182",
+      "file_name": "images/syn_0_00182.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "thermal",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.0,
+      "confidence": 0.95,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "INV/25-26/4951",
+          "predicted": "INV/25-26/4951"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Kaveri Marketing Private Limited",
+          "predicted": "KAVERI MARKETING PRIVATE LIMITED",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "24NRACB5118X1ZV",
+          "predicted": "24NRACB5118X1ZV"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2025-08-10",
+          "predicted": "2025-08-10"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Gujarat (24)",
+          "predicted": "Gujarat"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "49240.0",
+          "predicted": "49240.00",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "8611.0",
+          "predicted": "8611.00",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "57851.0",
+          "predicted": "57851.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 2,
+        "predicted_count": 2,
+        "matched": 2,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Masala Tea 1kg",
+              "predicted": "Masala Tea 1kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "4.0",
+              "predicted": "4",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "485.0",
+              "predicted": "485.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "0902",
+              "predicted": "0902"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Copper Wire 1.5 sq mm 90m",
+              "predicted": "Copper Wire 1.5 sq mm 90m",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "25.0",
+              "predicted": "25",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1892.0",
+              "predicted": "1892.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8544",
+              "predicted": "8544"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "pass",
+        "totals_reason": "Line items, discounts, charges, tax, subtotal, and total reconcile.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00085",
+      "file_name": "images/syn_0_00085.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "minimal",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.11,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "TI-1681",
+          "predicted": "TI-1681"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Balaji Suppliers",
+          "predicted": "BALAJI SUPPLIERS",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "29WSWFZ1708O2ZF",
+          "predicted": "29WSWFZ1708O2ZF"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-01-31",
+          "predicted": "2026-01-31"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Karnataka (29)",
+          "predicted": "Karnataka"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "14477.55",
+          "predicted": "14477.55",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "1048.34",
+          "predicted": "1048.34",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "15526.0",
+          "predicted": "15526.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 4,
+        "predicted_count": 4,
+        "matched": 4,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Refined Sunflower Oil 15L",
+              "predicted": "Refined Sunflower Oil 15L",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2253.0",
+              "predicted": "2253.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1512",
+              "predicted": "1512"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "A4 Copier Paper 75 GSM",
+              "predicted": "A4 Copier Paper 75 GSM",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "6.0",
+              "predicted": "6",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "266.0",
+              "predicted": "266.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4802",
+              "predicted": "4802"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Basmati Rice 25kg Bag",
+              "predicted": "Basmati Rice 25kg Bag",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1740.85",
+              "predicted": "1740.85",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1006",
+              "predicted": "1006"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "TMT Steel Bar 12mm",
+              "predicted": "TMT Steel Bar 12mm",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "75.0",
+              "predicted": "75.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "7214",
+              "predicted": "7214"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": true,
+      "latency_ms": null,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=14477.55, discount=0, freight=0, other_charges=0, tax=1048.3575, cess=0, total=15525.9075.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00250",
+      "file_name": "images/syn_0_00250.jpg",
+      "split": "test",
+      "level": "scan",
+      "layout": "classic",
+      "supply_type": "inter_state",
+      "gold_round_off": -0.04,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "INV/25-26/1825",
+          "predicted": "INV/25-26/1825"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Shree Enterprises",
+          "predicted": "SHREE ENTERPRISES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "24MACCC2227C2Z2",
+          "predicted": "24MACCC2227C2Z2"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2025-09-15",
+          "predicted": "2025-09-15"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "West Bengal (19)",
+          "predicted": "West Bengal"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "184299.6",
+          "predicted": "184299.60",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "correct",
+          "expected": "17321.44",
+          "predicted": "17321.44",
+          "abs_error": 0.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "201621.0",
+          "predicted": "201621.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": true,
+      "line_items": {
+        "gold_count": 8,
+        "predicted_count": 8,
+        "matched": 8,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ball Pen (Box of 50)",
+              "predicted": "Ball Pen (Box of 50)",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "194.0",
+              "predicted": "194.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9608",
+              "predicted": "9608"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Refined Sunflower Oil 15L",
+              "predicted": "Refined Sunflower Oil 15L",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "10.0",
+              "predicted": "10",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1785.51",
+              "predicted": "1785.51",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1512",
+              "predicted": "1512"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "PVC Pipe 4 inch 6m",
+              "predicted": "PVC Pipe 4 inch 6m",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "3.0",
+              "predicted": "3",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "576.0",
+              "predicted": "576.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "3917",
+              "predicted": "3917"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cement OPC 53 Grade 50kg",
+              "predicted": "Cement OPC 53 Grade 50kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "412.0",
+              "predicted": "412.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "28.0",
+              "predicted": "28",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "2523",
+              "predicted": "2523"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Paracetamol 500mg Strip",
+              "predicted": "Paracetamol 500mg Strip",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "50.0",
+              "predicted": "50",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "30.63",
+              "predicted": "30.63",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "3004",
+              "predicted": "3004"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Basmati Rice 25kg Bag",
+              "predicted": "Basmati Rice 25kg Bag",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "50.0",
+              "predicted": "50",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2575.26",
+              "predicted": "2575.26",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1006",
+              "predicted": "1006"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "A4 Copier Paper 75 GSM",
+              "predicted": "A4 Copier Paper 75 GSM",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "284.0",
+              "predicted": "284.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "12.0",
+              "predicted": "12",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "4802",
+              "predicted": "4802"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Split AC 1.5 Ton",
+              "predicted": "Split AC 1.5 Ton",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "32756.0",
+              "predicted": "32756.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "28.0",
+              "predicted": "28",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8415",
+              "predicted": "8415"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": false,
+      "latency_ms": 15048.496300005354,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=184299.60, discount=0, freight=0, other_charges=0, tax=17321.445, cess=0, total=201621.045.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00187",
+      "file_name": "images/syn_0_00187.png",
+      "split": "test",
+      "level": "clean",
+      "layout": "minimal",
+      "supply_type": "intra_state",
+      "gold_round_off": 0.44,
+      "confidence": 1.0,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "243",
+          "predicted": "243"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Om Stores",
+          "predicted": "OM STORES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "correct",
+          "expected": "33CIFPD6719T9ZI",
+          "predicted": "33CIFPD6719T9ZI"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-06-24",
+          "predicted": "2026-06-24"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Tamil Nadu (33)",
+          "predicted": "Tamil Nadu"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "89971.0",
+          "predicted": "89971.00",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "incorrect",
+          "expected": "9581.56",
+          "predicted": "9580.56",
+          "abs_error": 1.0
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "99553.0",
+          "predicted": "99553.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 2,
+        "predicted_count": 2,
+        "matched": 2,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cement OPC 53 Grade 50kg",
+              "predicted": "Cement OPC 53 Grade 50kg",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "100.0",
+              "predicted": "100",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "391.0",
+              "predicted": "391.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "2523",
+              "predicted": "2523"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Cotton Shirt",
+              "predicted": "Cotton Shirt",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "100.0",
+              "predicted": "100",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "508.71",
+              "predicted": "508.71",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "6205",
+              "predicted": "6205"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": false,
+      "latency_ms": 7054.973799997242,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=89971.00, discount=0, freight=0, other_charges=0, tax=9581.55, cess=0, total=99552.55.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    },
+    {
+      "id": "syn_0_00115",
+      "file_name": "images/syn_0_00115.jpg",
+      "split": "test",
+      "level": "photo",
+      "layout": "classic",
+      "supply_type": "intra_state",
+      "gold_round_off": -0.03,
+      "confidence": 0.95,
+      "header": {
+        "invoice_number": {
+          "outcome": "correct",
+          "expected": "INV/26-27/4515",
+          "predicted": "INV/26-27/4515"
+        },
+        "supplier_name": {
+          "outcome": "correct",
+          "expected": "Kaveri Agencies",
+          "predicted": "KAVERI AGENCIES",
+          "similarity": 1.0
+        },
+        "supplier_gstin": {
+          "outcome": "incorrect",
+          "expected": "07OAGFB4385Q1ZG",
+          "predicted": "07AAGFB4385Q1ZG"
+        },
+        "invoice_date": {
+          "outcome": "correct",
+          "expected": "2026-07-15",
+          "predicted": "2026-07-15"
+        },
+        "place_of_supply": {
+          "outcome": "correct",
+          "expected": "Delhi (07)",
+          "predicted": "Delhi"
+        },
+        "reverse_charge": {
+          "outcome": "correct",
+          "expected": false,
+          "predicted": false
+        },
+        "currency": {
+          "outcome": "correct",
+          "expected": "INR",
+          "predicted": "INR"
+        },
+        "subtotal": {
+          "outcome": "correct",
+          "expected": "39930.05",
+          "predicted": "39930.05",
+          "abs_error": 0.0
+        },
+        "tax_amount": {
+          "outcome": "incorrect",
+          "expected": "2483.98",
+          "predicted": "241.99",
+          "abs_error": 2241.99
+        },
+        "total_amount": {
+          "outcome": "correct",
+          "expected": "42414.0",
+          "predicted": "42414.00",
+          "abs_error": 0.0
+        }
+      },
+      "header_all_correct": false,
+      "line_items": {
+        "gold_count": 3,
+        "predicted_count": 3,
+        "matched": 3,
+        "missing": 0,
+        "extra": 0,
+        "exact_count": true,
+        "pairs": [
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Basmati Rice 25kg Bag",
+              "predicted": "Basmati Rice 25kg Bag",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "20.0",
+              "predicted": "20",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "1809.01",
+              "predicted": "1809.01",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "1006",
+              "predicted": "1006"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Copper Wire 1.5 sq mm 90m",
+              "predicted": "Copper Wire 1.5 sq mm 90m",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "1.0",
+              "predicted": "1",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "2022.0",
+              "predicted": "2022.00",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "8544",
+              "predicted": "8544"
+            }
+          },
+          {
+            "match_score": 1.0,
+            "description": {
+              "outcome": "correct",
+              "expected": "Ball Pen (Box of 50)",
+              "predicted": "Ball Pen (Box of 50)",
+              "similarity": 1.0
+            },
+            "quantity": {
+              "outcome": "correct",
+              "expected": "5.0",
+              "predicted": "5",
+              "abs_error": 0.0
+            },
+            "unit_price": {
+              "outcome": "correct",
+              "expected": "345.57",
+              "predicted": "345.57",
+              "abs_error": 0.0
+            },
+            "tax_rate": {
+              "outcome": "correct",
+              "expected": "18.0",
+              "predicted": "18",
+              "abs_error": 0.0
+            },
+            "hsn_code": {
+              "outcome": "correct",
+              "expected": "9608",
+              "predicted": "9608"
+            }
+          }
+        ]
+      },
+      "status": "ok",
+      "cached": false,
+      "latency_ms": 8442.546100006439,
+      "rules": {
+        "totals": "hold",
+        "totals_reason": "Invoice totals do not reconcile. Calculated subtotal=39930.05, discount=0, freight=0, other_charges=0, tax=2483.983, cess=0, total=42414.033.",
+        "confidence": "pass",
+        "confidence_reason": "Overall and line-item confidence meet the 0.85 threshold."
+      }
+    }
+  ],
+  "limitations": [
+    "The dataset is synthetic (25 products, 4 layouts): extraction numbers are directional, not production accuracy.",
+    "Buyer name/GSTIN, supplier state code, supply type, and the CGST/SGST/IGST split are not in InvoiceCandidate and are not scored.",
+    "HSN top-3 accuracy is not computed because extraction returns only one HSN code per line item.",
+    "The dataset prints a round_off in grand_total; LedgerFlow's totals rule has no round_off field, so strict reconciliation can hold otherwise-correct invoices.",
+    "The fixed test split is sampled deterministically; small sample sizes have wide uncertainty."
+  ]
+}

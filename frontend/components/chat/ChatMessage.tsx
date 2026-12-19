@@ -92,6 +92,8 @@ function VoiceAttachment({ name, preview }: { name: string; preview: FilePreview
     audio.current = element;
     element.onloadedmetadata = () => setDuration(Number.isFinite(element.duration) ? element.duration : null);
     element.ontimeupdate = () => setProgress(element.duration ? element.currentTime / element.duration : 0);
+    element.onplay = () => setPlaying(true);
+    element.onpause = () => setPlaying(false);
     element.onended = () => {
       setPlaying(false);
       setProgress(0);
@@ -112,15 +114,17 @@ function VoiceAttachment({ name, preview }: { name: string; preview: FilePreview
         onClick={() => {
           const element = audio.current;
           if (!element) return;
-          if (playing) element.pause();
-          else void element.play();
-          setPlaying(!playing);
+          if (!element.paused) {
+            element.pause();
+            return;
+          }
+          void element.play().catch(() => setPlaying(false));
         }}
       >
         <Icon name={playing ? "pause" : "play"} size={14} />
       </button>
       <Waveform seed={name} playing={playing} progress={progress} />
-      <span className="voice-duration">{duration ? `${Math.floor(duration / 60)}:${String(Math.round(duration % 60)).padStart(2, "0")}` : "Voice"}</span>
+      <span className="voice-duration">{duration ? `${Math.floor(duration / 60)}:${String(Math.floor(duration % 60)).padStart(2, "0")}` : "Voice"}</span>
     </div>
   );
 }

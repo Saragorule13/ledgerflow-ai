@@ -170,17 +170,20 @@ export function ChatComposer({
                 send();
               }
             }}
-            placeholder={disabled ? "This thread is read-only" : "Type a message · try “Iska payment pending hai kya?”"}
+            placeholder={disabled ? "This thread is read-only" : "Type a message"}
             disabled={disabled}
           />
         </label>
 
-        <button type="button" className="composer-voice" aria-label="Send a voice note" onClick={() => voiceInput.current?.click()} disabled={busy || disabled} hidden={draft.length > 0}>
-          <Icon name="mic" size={20} />
-        </button>
-        <button type="button" className="composer-send" aria-label="Send message" onClick={send} disabled={busy || disabled || !draft.trim()} hidden={draft.length === 0}>
-          <Icon name="send" size={18} />
-        </button>
+        {draft.length > 0 ? (
+          <button type="button" className="composer-send" aria-label="Send message" onClick={send} disabled={busy || disabled || !draft.trim()}>
+            <Icon name="send" size={18} />
+          </button>
+        ) : (
+          <button type="button" className="composer-voice" aria-label="Send a voice note" onClick={() => voiceInput.current?.click()} disabled={busy || disabled}>
+            <Icon name="mic" size={20} />
+          </button>
+        )}
       </div>
 
       <input ref={documentInput} type="file" className="visually-hidden" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" tabIndex={-1} aria-hidden="true" onChange={(event) => picked(event.currentTarget)} />
